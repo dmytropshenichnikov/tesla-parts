@@ -1,0 +1,11 @@
+.env
+.env.*
+*.pyc
+__pycache__/
+.pytest_cache/
+*.bak
+*.bak.*
+static/images/
+*.db
+*.sqlite3
+.DS_Store

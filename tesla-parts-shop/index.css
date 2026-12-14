@@ -1,0 +1,232 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* --- кастомні стилі застосунку (перенесено з index.html) --- */
+@font-face {
+  font-family: 'TESLA';
+  src: url('/fonts/TESLA.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+}
+body {
+  background-color: #f8fafc;
+  color: #171a20;
+}
+
+/* Контент статичних сторінок (Контакти, Доставка, ...) приходить з БД як HTML.
+   Плагіна typography тут немає, тому посилання всередині нічим не виділялись:
+   робимо їх видимими (і телефон/email стають очевидно клікабельними). */
+.static-content a {
+  color: #171a20;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: rgba(23, 26, 32, 0.35);
+  text-underline-offset: 3px;
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+.static-content a:hover {
+  color: #e82127;
+  text-decoration-color: #e82127;
+}
+.static-content a[href^='tel:'] {
+  white-space: nowrap;
+}
+
+/* Без цього браузер «прив'язує» прокрутку до елемента й стрибає вниз,
+   коли на кроці змінюється контент (помітно на iPhone). */
+html,
+body {
+  overflow-anchor: none;
+}
+/* Prevent iOS Safari auto-zoom on input focus */
+input,
+select,
+textarea {
+  font-size: 16px !important;
+  touch-action: manipulation;
+}
+
+/* Сторінка не має горизонтального скролу: якщо він з'являвся, після
+   масштабування контент з'їжджав вліво і шапка виглядала обрізаною. */
+html,
+body {
+  overflow-x: hidden;
+  touch-action: manipulation;
+}
+/* clip не створює скрол-контейнер, тому липка шапка працює як раніше. */
+@supports (overflow: clip) {
+  html,
+  body {
+    overflow-x: clip;
+  }
+}
+@media screen and (max-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Smooth slide-in for right-side drawers (Cart & Menu) */
+@keyframes drawerSlideIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+.animate-drawer-slide {
+  animation: drawerSlideIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform;
+}
+/* Smooth fade for backdrops */
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.animate-backdrop-fade {
+  animation: backdropFadeIn 0.22s ease-out forwards;
+}
+/* Liquid wave expansion for mobile search */
+@keyframes searchWaveReveal {
+  0% {
+    opacity: 0;
+    clip-path: circle(0% at calc(100% - 85px) 50%);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    clip-path: circle(150% at calc(100% - 85px) 50%);
+  }
+}
+@keyframes searchWaveDismiss {
+  0% {
+    opacity: 1;
+    clip-path: circle(150% at calc(100% - 24px) 50%);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    clip-path: circle(0% at calc(100% - 24px) 50%);
+  }
+}
+.animate-search-wave {
+  animation: searchWaveReveal 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: clip-path, opacity;
+}
+.animate-search-wave-dismiss {
+  animation: searchWaveDismiss 0.28s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: clip-path, opacity;
+}
+/* Fluid bloom for input container inside search */
+@keyframes inputWaveFluid {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+    box-shadow: 0 0 0 0 rgba(232, 33, 39, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 16px 2px rgba(232, 33, 39, 0.12);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    box-shadow: 0 0 0 0 rgba(232, 33, 39, 0);
+  }
+}
+.animate-input-wave-fluid {
+  animation: inputWaveFluid 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+/* Smooth reveal for mobile search overlay */
+@keyframes searchDrop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-search-reveal {
+  animation: searchDrop 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+/* Ambient breathing glow for FAB */
+@keyframes pulseAura {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 0.25;
+  }
+}
+.animate-aura {
+  animation: pulseAura 3s ease-in-out infinite;
+}
+/* Smooth slide-out for right-side drawers (Cart & Menu) */
+@keyframes drawerSlideOut {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+.animate-drawer-slide-out {
+  animation: drawerSlideOut 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform;
+}
+/* Smooth fade-out for backdrops */
+@keyframes backdropFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.animate-backdrop-fade-out {
+  animation: backdropFadeOut 0.24s ease-out forwards;
+}
+
+
+/* Сніг по сайту + ялинка в правому нижньому куті. */
+@keyframes siteSnowFall {
+  0% { transform: translate3d(0, -20px, 0); opacity: 0; }
+  10% { opacity: .38; }
+  90% { opacity: .32; }
+  100% { transform: translate3d(var(--drift, 24px), 100vh, 0); opacity: 0; }
+}
+.site-snow i {
+  position: absolute;
+  top: -12px;
+  display: block;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0%, rgba(255,255,255,.6) 70%, rgba(255,255,255,0) 100%);
+  animation: siteSnowFall linear infinite;
+  will-change: transform;
+}
+.site-tree {
+  filter: drop-shadow(0 -6px 28px rgba(15,25,40,.18)) drop-shadow(0 6px 18px rgba(0,0,0,.18));
+}
+@media (prefers-reduced-motion: reduce) {
+  .site-snow { display: none; }
+}
+
+
+
+/* Святкова сцена з ялинкою вимкнена: фото більше не виводиться на головній. */
+

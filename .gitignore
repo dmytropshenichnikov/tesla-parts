@@ -1,0 +1,70 @@
+# --- Secrets / env ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+*credentials*
+*token*.txt
+
+# --- Dependencies ---
+node_modules/
+.venv/
+venv/
+env/
+*.egg-info/
+.pnpm-store/
+
+# --- Build output ---
+dist/
+build/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# --- Runtime media & uploads (не код) ---
+static/images/
+static/uploads/
+uploads/
+media/
+backups/
+
+# --- Certificates / letsencrypt ---
+certbot/
+
+# --- DB dumps ---
+*.sql
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+
+# --- Backups / temp ---
+*.bak-*
+*.bak*
+*.old
+*.orig
+*.rej
+*.swp
+*~
+*.log
+logs/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
