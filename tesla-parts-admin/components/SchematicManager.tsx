@@ -5098,7 +5098,13 @@ export const SchematicManager: React.FC = () => {
         <div>
           <label className="flex items-center text-xs font-bold font-montserrat text-gray-700 uppercase mb-1">
             <span>Категорія (модель) *</span>
-            <InfoTooltip text="Список береться з моделей дерева схем. Нову модель можна створити кнопкою «Створити нову категорію для схем» в заголовку сторінки схем." />
+            <InfoTooltip
+              text={
+                TREE_FROM_CATALOG
+                  ? 'Список моделей береться з розділу «Категорії». Нову модель створюйте там, тут вона з\'явиться сама.'
+                  : 'Список береться з моделей дерева схем. Нову модель можна створити кнопкою «Створити нову категорію для схем» в заголовку сторінки схем.'
+              }
+            />
           </label>
           <select
             value={formCategory}
