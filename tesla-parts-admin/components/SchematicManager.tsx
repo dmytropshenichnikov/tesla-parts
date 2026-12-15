@@ -38,6 +38,10 @@ import { api } from '../services/api';
 import { Schematic, SchematicSummary, SchematicHotspot, HotspotVariant, Product, Subcategory, SchematicModelOption, SchematicSectionOption, SchematicTreeModel, SchematicTreeNode, CatalogTreeCategory } from '../types';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+// Дерево схем будується з каталогу (бекенд: services/schematic_tree_sync.py).
+// Ручне редагування дерева вимкнене: структуру змінюють у «Категоріях».
+const TREE_FROM_CATALOG = true;
+const TREE_FROM_CATALOG_MSG = 'Структура схем береться з каталогу. Змінюйте її в розділі «Категорії».';
 
 // Службове значення фільтра: запит без model/generation (include_all=true).
 // Потрібне, щоб знайти схеми, чий шлях у каталозі не збігається з жодною моделлю.
@@ -1108,6 +1112,7 @@ export const SchematicManager: React.FC = () => {
 
   /** Зберігає порядок моделей лендингу; бекенд сортує за sort_order спаданням. */
   const persistModelOrder = async (ordered: SchematicModelOption[]) => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     const previous = modelOptions;
     setModelOptions(ordered);
     try {
@@ -1154,6 +1159,7 @@ export const SchematicManager: React.FC = () => {
    * не знести дерево моделі з лендингу.
    */
   const handleDeleteLandingModel = async (option: SchematicModelOption) => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     const treeModel = schematicTreeModels.find((m) => m.id === option.category_id);
     const hasNodes =
       (treeModel?.nodes?.length || 0) > 0 || (option.generations?.length || 0) > 0;
@@ -1192,6 +1198,7 @@ export const SchematicManager: React.FC = () => {
   };
 
   const handleSaveModelEditor = async () => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     if (!editingModel || modelSaving) return;
     const name = modelFormName.trim();
     if (!name) {
@@ -1237,6 +1244,7 @@ export const SchematicManager: React.FC = () => {
   };
 
   const handleSaveNodeEditor = async () => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     if (!editingNode || nodeSaving) return;
     const name = nodeFormName.trim();
     if (!name) {
@@ -1453,6 +1461,7 @@ export const SchematicManager: React.FC = () => {
   };
 
   const handleConfirmReparent = async () => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     if (!reparentNode || reparentBusy || reparentSelectedParentId == null) return;
     const currentParentId = reparentNode.parent_id ?? -1;
     // Без змін лише у своїй моделі: кросс-модельний вибір «верхній рівень»
@@ -1536,6 +1545,7 @@ export const SchematicManager: React.FC = () => {
   };
 
   const handleModelPhoto = async (file: File | undefined) => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     if (!file || !activeSchematicModel || treeBusyId !== null) return;
     setTreeBusyId(activeSchematicModel.id);
     try {
@@ -1564,6 +1574,7 @@ export const SchematicManager: React.FC = () => {
   };
 
   const handleCreateSchematicModel = async () => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     const name = newModelName.trim();
     if (!name || treeBusyId !== null) return;
     setTreeBusyId(-1);
@@ -1593,6 +1604,7 @@ export const SchematicManager: React.FC = () => {
   };
 
   const handleCreateTreeSubcategory = async (parentId: number | null) => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     const name = newSubName.trim();
     if (!name || !activeSchematicModel || treeBusyId !== null) return;
     setTreeBusyId(-1);
@@ -1616,6 +1628,7 @@ export const SchematicManager: React.FC = () => {
   };
 
   const handleRenameTreeSubcategory = async (node: SchematicTreeNode) => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     const name = editingSubName.trim();
     if (!name || name === node.name || treeBusyId !== null) {
       setEditingSubId(null);
@@ -1644,6 +1657,7 @@ export const SchematicManager: React.FC = () => {
   };
 
   const handleMoveTreeSubcategory = async (node: SchematicTreeNode, direction: -1 | 1) => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     const siblings = [...(treeByParent.get(node.parent_id ?? null) || [])];
     const index = siblings.findIndex((s) => s.id === node.id);
     const target = index + direction;
@@ -1665,6 +1679,7 @@ export const SchematicManager: React.FC = () => {
   };
 
   const handleTreeSubcategoryPhoto = async (node: SchematicTreeNode, file: File | undefined) => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     if (!file || treeBusyId !== null) return;
     setTreeBusyId(node.id);
     try {
@@ -1697,6 +1712,7 @@ export const SchematicManager: React.FC = () => {
   };
 
   const handleDeleteTreeSubcategory = async (node: SchematicTreeNode) => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     if (treeBusyId !== null) return;
     const subtreeIds = new Set<number>();
     const collectSubtree = (id: number) => {
@@ -1734,7 +1750,7 @@ export const SchematicManager: React.FC = () => {
     }
   };
 
-  const renderTreeCreateRow = (parentId: number | null, depth: number) => (
+  const renderTreeCreateRow = (parentId: number | null, depth: number) => TREE_FROM_CATALOG ? null : (
     <div style={{ paddingLeft: depth * 24 }}>
       <div className="flex items-center gap-2 py-1.5 pr-2 flex-wrap">
         <input
@@ -1785,6 +1801,7 @@ export const SchematicManager: React.FC = () => {
   );
 
   const handleDropOnNode = async (target: SchematicTreeNode) => {
+    if (TREE_FROM_CATALOG) { setError(TREE_FROM_CATALOG_MSG); return; }
     const sourceId = dragNodeId;
     setDragNodeId(null);
     setDragNodeOverId(null);
@@ -1932,26 +1949,28 @@ export const SchematicManager: React.FC = () => {
             void handleDropOnNode(node);
           }}
         >
-          <span
-            draggable={!busy}
-            title="Перетягнути, щоб змінити порядок"
-            aria-label="Перетягнути, щоб змінити порядок"
-            data-testid={`epc-tree-drag-${node.id}`}
-            onDragStart={(e) => {
-              e.dataTransfer.effectAllowed = 'move';
-              e.dataTransfer.setData('text/plain', String(node.id));
-              setDragNodeId(node.id);
-            }}
-            onDragEnd={() => {
-              setDragNodeId(null);
-              setDragNodeOverId(null);
-            }}
-            className={`shrink-0 cursor-grab active:cursor-grabbing text-gray-300 hover:text-gray-500 ${
-              busy ? 'opacity-30 pointer-events-none' : ''
-            }`}
-          >
-            <GripVertical size={16} />
-          </span>
+          {!TREE_FROM_CATALOG && (
+            <span
+              draggable={!busy}
+              title="Перетягнути, щоб змінити порядок"
+              aria-label="Перетягнути, щоб змінити порядок"
+              data-testid={`epc-tree-drag-${node.id}`}
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', String(node.id));
+                setDragNodeId(node.id);
+              }}
+              onDragEnd={() => {
+                setDragNodeId(null);
+                setDragNodeOverId(null);
+              }}
+              className={`shrink-0 cursor-grab active:cursor-grabbing text-gray-300 hover:text-gray-500 ${
+                busy ? 'opacity-30 pointer-events-none' : ''
+              }`}
+            >
+              <GripVertical size={16} />
+            </span>
+          )}
           {photoPlacement === 'left' && renderNodeThumb()}
           {children.length > 0 ? (
             <button
@@ -2032,6 +2051,7 @@ export const SchematicManager: React.FC = () => {
             </span>
           )}
           {photoPlacement === 'right' && renderNodeThumb()}
+          {!TREE_FROM_CATALOG && (<>
           <button
             title="Вище"
             onClick={() => void handleMoveTreeSubcategory(node, -1)}
@@ -2122,6 +2142,7 @@ export const SchematicManager: React.FC = () => {
           >
             <Trash2 size={14} />
           </button>
+          </>)}
         </div>
         {(photoPlacement === 'bottom') && renderNodePhotoStrip(false)}
         {creatingUnder === node.id && renderTreeCreateRow(node.id, depth + 1)}
@@ -3764,6 +3785,7 @@ export const SchematicManager: React.FC = () => {
             </a>
           </div>
           <div className="flex flex-col sm:flex-row gap-3 shrink-0">
+            {!TREE_FROM_CATALOG && (
             <button
               onClick={() => setShowModelForm((v) => !v)}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-gray-900 hover:bg-gray-700 text-white rounded-xl font-montserrat font-bold text-sm transition-colors shadow-sm"
@@ -3771,6 +3793,7 @@ export const SchematicManager: React.FC = () => {
               <Plus size={18} />
               Створити нову категорію для схем
             </button>
+            )}
             <button
               onClick={handleCreateNew}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-montserrat font-bold text-sm transition-colors shadow-sm"
@@ -4387,17 +4410,24 @@ export const SchematicManager: React.FC = () => {
         {showModelsLandingRows && (
           <div className="space-y-4" data-testid="epc-models-landing">
             <div className="flex items-start gap-2 p-3 bg-blue-50/70 border border-blue-100 rounded-lg text-xs text-blue-900 font-manrope">
-              <GripVertical size={16} className="shrink-0 mt-0.5 text-blue-500" />
-              <span>
-                Порядок моделей змінюється <strong>перетягуванням рядка</strong> (або
-                стрілками ↑↓). Клік по назві обирає модель, шеврон розкриває її дерево схем.
-              </span>
+              {TREE_FROM_CATALOG ? <Info size={16} className="shrink-0 mt-0.5 text-blue-500" /> : <GripVertical size={16} className="shrink-0 mt-0.5 text-blue-500" />}
+              {TREE_FROM_CATALOG ? (
+                <span>
+                  Моделі, покоління й розділи та їх порядок беруться з розділу <strong>«Категорії»</strong>.
+                  Клік по назві обирає модель, шеврон розкриває її дерево схем.
+                </span>
+              ) : (
+                <span>
+                  Порядок моделей змінюється <strong>перетягуванням рядка</strong> (або
+                  стрілками ↑↓). Клік по назві обирає модель, шеврон розкриває її дерево схем.
+                </span>
+              )}
             </div>
             {modelOptions.map((o, idx) => (
               <div
                 key={o.category}
                 data-testid="epc-model-row"
-                draggable={modelRowBusyId !== o.category_id}
+                draggable={!TREE_FROM_CATALOG && modelRowBusyId !== o.category_id}
                 onDragStart={(e) => {
                   setDragModelId(o.category_id);
                   e.dataTransfer.effectAllowed = 'move';
@@ -4435,13 +4465,15 @@ export const SchematicManager: React.FC = () => {
                       }
                     }}
                   >
-                    <span
-                      className="text-gray-300 hover:text-tesla-red cursor-grab active:cursor-grabbing transition-colors"
-                      title="Перетягніть, щоб змінити порядок"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <GripVertical size={18} />
-                    </span>
+                    {!TREE_FROM_CATALOG && (
+                      <span
+                        className="text-gray-300 hover:text-tesla-red cursor-grab active:cursor-grabbing transition-colors"
+                        title="Перетягніть, щоб змінити порядок"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <GripVertical size={18} />
+                      </span>
+                    )}
                     <button
                       type="button"
                       data-testid="epc-model-chevron"
@@ -4508,6 +4540,7 @@ export const SchematicManager: React.FC = () => {
                         <ArrowDown size={14} />
                       </button>
                     </div>
+                    {!TREE_FROM_CATALOG && (
                     <button
                       type="button"
                       title="Створити розділ верхнього рівня"
@@ -4524,6 +4557,7 @@ export const SchematicManager: React.FC = () => {
                       <span className="hidden sm:inline">Створити розділ</span>
                       <span className="sm:hidden">Розділ</span>
                     </button>
+                    )}
                     <button
                       type="button"
                       title="Додати схему саме в цю модель"
@@ -4534,6 +4568,7 @@ export const SchematicManager: React.FC = () => {
                       <ImagePlus size={14} />
                       Додати схему
                     </button>
+                    {!TREE_FROM_CATALOG && (<>
                     <button
                       type="button"
                       title="Редагувати модель"
@@ -4553,6 +4588,7 @@ export const SchematicManager: React.FC = () => {
                     >
                       <Trash2 size={18} />
                     </button>
+                    </>)}
                   </div>
                 </div>
                 {expandedModelName === o.category && activeSchematicModel && (
@@ -4569,9 +4605,19 @@ export const SchematicManager: React.FC = () => {
                 )}
                 {(treeByParent.get(null) || []).length === 0 && creatingUnder !== null && (
                   <p className="text-sm text-gray-500 py-2">
-                    Розділів, поколінь і підсистем тут ще немає - створіть перший кнопкою
-                    «+ Створити розділ» у шапці моделі або натисніть «Додати схему», щоб
-                    схема була прив’язана до самої моделі.
+                    {TREE_FROM_CATALOG ? (
+                      <>
+                        Розділів, поколінь і підсистем тут ще немає - вони беруться з
+                        «Категорій». Або натисніть «Додати схему», щоб схема була
+                        прив’язана до самої моделі.
+                      </>
+                    ) : (
+                      <>
+                        Розділів, поколінь і підсистем тут ще немає - створіть перший кнопкою
+                        «+ Створити розділ» у шапці моделі або натисніть «Додати схему», щоб
+                        схема була прив’язана до самої моделі.
+                      </>
+                    )}
                   </p>
                 )}
                 {creatingUnder === null && renderTreeCreateRow(null, 0)}
