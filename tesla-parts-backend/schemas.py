@@ -55,6 +55,7 @@ class SubcategoryRead(BaseModel):
     name: str
     code: str | None = None
     image: str | None = None
+    schematic_image: str | None = None
     category_id: int
     parent_id: int | None = None
     sort_order: int | None = None
@@ -65,6 +66,7 @@ class CategoryRead(BaseModel):
     id: int
     name: str
     image: str | None = None
+    schematic_image: str | None = None
     sort_order: int
     meta_title: str | None = None
     meta_description: str | None = None
@@ -158,6 +160,7 @@ class SubcategoryNoProducts(BaseModel):
     name: str
     code: str | None = None
     image: str | None = None
+    schematic_image: str | None = None
     category_id: int
     parent_id: int | None = None
     sort_order: int | None = None
@@ -167,6 +170,7 @@ class CategoryListSchema(BaseModel):
     id: int
     name: str
     image: str | None = None
+    schematic_image: str | None = None
     sort_order: int
     meta_title: str | None = None
     meta_description: str | None = None

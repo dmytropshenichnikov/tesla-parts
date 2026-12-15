@@ -30,6 +30,8 @@ class Category(SQLModel, table=True):
     # і в адмінці. Так «Аксесуари» можна сховати, а нову модель (Cybertruck)
     # лишити видимою. Керується перемикачем у «Категоріях».
     show_in_schematics: bool = Field(default=True, index=True)
+    # Своє фото картки в меню «Схеми». Порожньо - береться image каталогу.
+    schematic_image: Optional[str] = None
     meta_title: Optional[str] = None
     meta_description: Optional[str] = None
     # текст під товарами на сторінці категорії (для пошуку)
@@ -47,6 +49,8 @@ class Subcategory(SQLModel, table=True):
     name: str
     code: Optional[str] = None
     image: Optional[str] = None
+    # Своє фото картки в меню «Схеми». Порожньо - береться image каталогу.
+    schematic_image: Optional[str] = None
     category_id: int = Field(foreign_key="category.id")
     parent_id: Optional[int] = Field(default=None, foreign_key="subcategory.id")
     sort_order: int = Field(default=0, index=True)
@@ -319,6 +323,11 @@ class Schematic(SQLModel, table=True):
     # без вузла покоління/розділу. Взаємовиключна з schematic_node_id.
     schematic_model_id: Optional[int] = Field(
         default=None, foreign_key="schematic_models.id", index=True
+    )
+    # Прив'язка до підкатегорії каталогу за id: переноси її не збивають,
+    # видалення підкатегорії -> NULL, схема у списку «Без прив'язки».
+    catalog_subcategory_id: Optional[int] = Field(
+        default=None, foreign_key="subcategory.id", index=True, ondelete="SET NULL"
     )
     created_at: datetime = naive_created_at()
 

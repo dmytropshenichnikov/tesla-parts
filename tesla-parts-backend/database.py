@@ -40,6 +40,7 @@ def create_db_and_tables():
     _ensure_order_note_column()
     _ensure_order_discount_columns()
     _ensure_order_item_detail_backfill()
+    _ensure_schematic_catalog_columns()
     
     with Session(engine) as session:
         # Check if admin user exists, if not, create it
@@ -49,6 +50,24 @@ def create_db_and_tables():
             initial_admin_user = User(username="admin", hashed_password=hashed_password)
             session.add(initial_admin_user)
             session.commit()
+
+def _ensure_schematic_catalog_columns():
+    """Прив'язка схем до каталогу (catalog_subcategory_id) і фото для меню схем."""
+    from sqlalchemy import inspect as sa_inspect
+    with engine.begin() as conn:
+        if not is_sqlite():
+            from services.schematic_catalog_link import ensure_columns
+            ensure_columns(conn)
+            return
+        insp = sa_inspect(conn)
+        for table, column, ddl in (
+            ("schematic", "catalog_subcategory_id", "INTEGER REFERENCES subcategory(id) ON DELETE SET NULL"),
+            ("category", "schematic_image", "VARCHAR"),
+            ("subcategory", "schematic_image", "VARCHAR"),
+        ):
+            if insp.has_table(table) and column not in {c["name"] for c in insp.get_columns(table)}:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+
 
 def get_session():
     with Session(engine) as session:
