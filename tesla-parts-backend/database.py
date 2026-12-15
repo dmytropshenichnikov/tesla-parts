@@ -64,6 +64,7 @@ def _ensure_schematic_catalog_columns():
             ("schematic", "catalog_subcategory_id", "INTEGER REFERENCES subcategory(id) ON DELETE SET NULL"),
             ("category", "schematic_image", "VARCHAR"),
             ("subcategory", "schematic_image", "VARCHAR"),
+            ("schematic_models", "from_catalog", "BOOLEAN"),
         ):
             if insp.has_table(table) and column not in {c["name"] for c in insp.get_columns(table)}:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))

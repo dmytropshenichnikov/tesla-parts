@@ -314,13 +314,12 @@ class Schematic(SQLModel, table=True):
     subcategory_id: Optional[int] = Field(
         default=None, foreign_key="subcategory.id", index=True
     )
-    # Вузол окремого ДЕРЕВА СХЕМ (schematic_nodes). Дерево схем незалежне від
-    # каталогу магазину: subcategory_id лишається лише для відкату міграції.
+    # Вузол дерева схем (id = id підкатегорії каталогу), похідний від
+    # catalog_subcategory_id; subcategory_id лишається лише для старих даних.
     schematic_node_id: Optional[int] = Field(
         default=None, foreign_key="schematic_nodes.id", index=True
     )
-    # Прив'язка рівня моделі: схема лежить прямо на моделі дерева схем,
-    # без вузла покоління/розділу. Взаємовиключна з schematic_node_id.
+    # Схема прямо на моделі (= категорії каталогу), без підкатегорії.
     schematic_model_id: Optional[int] = Field(
         default=None, foreign_key="schematic_models.id", index=True
     )
@@ -335,7 +334,7 @@ class Schematic(SQLModel, table=True):
 
 
 class SchematicModel(SQLModel, table=True):
-    """Модель у дереві СХЕМ. Окрема від Category каталогу магазину."""
+    """Модель у дереві схем: відображення категорії каталогу (id той самий)."""
 
     __tablename__ = "schematic_models"
 
@@ -345,6 +344,7 @@ class SchematicModel(SQLModel, table=True):
     sort_order: int = Field(default=0)
     show_in_schematics: bool = Field(default=True)
     created_at: datetime = naive_created_at()
+    from_catalog: Optional[bool] = None  # рядок створила перебудова з каталогу
 
 
 class SchematicNode(SQLModel, table=True):

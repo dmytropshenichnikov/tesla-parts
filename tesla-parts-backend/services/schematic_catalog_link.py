@@ -2,7 +2,8 @@
 
 Вузол старого дерева схем -> підкатегорія: за schematic_node_map, інакше за
 шляхом назв, лише один збіг; ні - NULL і схема «Без прив'язки». Свої фото
-вузлів і моделей переносяться в schematic_image.
+вузлів і моделей переносяться в schematic_image. Перша перебудова дерева
+стирає старе дерево: відкат - лише з дампу таблиць schematic*.
 """
 import re
 from collections import defaultdict
@@ -32,6 +33,7 @@ def ensure_columns(conn) -> None:
     ))
     conn.execute(text("ALTER TABLE category ADD COLUMN IF NOT EXISTS schematic_image varchar"))
     conn.execute(text("ALTER TABLE subcategory ADD COLUMN IF NOT EXISTS schematic_image varchar"))
+    conn.execute(text("ALTER TABLE schematic_models ADD COLUMN IF NOT EXISTS from_catalog boolean"))
 
 
 def rows(conn, sql):

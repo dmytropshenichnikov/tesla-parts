@@ -1,3 +1,4 @@
+import logging
 import re
 
 from fastapi import FastAPI, Response, Depends, HTTPException, Request
@@ -23,6 +24,7 @@ for _ext, _type in (
 from sqlmodel import Session, select
 from typing import List
 from database import create_db_and_tables, engine, get_session
+from services.schematic_tree_sync import sync_schematic_tree_now
 from routers import products, orders, categories, settings, pages, auth, feeds, reviews, product_reviews, customers, promocodes, email_campaigns, analytics, schematics, vin, garage, prerender
 from contextlib import asynccontextmanager
 import os
@@ -80,6 +82,10 @@ def ensure_static_seo_records():
 async def lifespan(app: FastAPI):
     create_db_and_tables()
     ensure_static_seo_records()
+    try:
+        sync_schematic_tree_now(engine)
+    except Exception:
+        logging.getLogger(__name__).exception("schematic tree sync on startup failed")
     yield
 
 app = FastAPI(lifespan=lifespan)
