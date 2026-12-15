@@ -35,6 +35,15 @@ def _tree_read_only():
     )
 
 
+def _reject_stale_admin(payload) -> None:
+    """Вкладка адмінки до оновлення: її id вузлів тепер означають інші підкатегорії."""
+    if not payload.tree_from_catalog:
+        raise HTTPException(
+            status_code=409,
+            detail="Адмінку оновлено. Перезавантажте сторінку (Ctrl+F5) і збережіть ще раз.",
+        )
+
+
 def _bind_to_catalog(session: Session, schematic: Schematic, node_id: Optional[int]) -> None:
     """Вузол дерева схем = підкатегорія каталогу з тим самим id."""
     from services.schematic_tree_sync import sync_schematic_tree_now
@@ -2745,6 +2754,8 @@ def create_schematic(payload: SchematicCreate, session: Session = Depends(get_se
     # створюється як «без категорії» і не показується в каталозі, доки адмін
     # не вкаже вузол.
     subcategory_id = payload.schematic_node_id if payload.schematic_node_id is not None else payload.subcategory_id
+    if subcategory_id is not None or payload.schematic_model_id is not None:
+        _reject_stale_admin(payload)
     placement = None
     if subcategory_id is not None:
         sub = session.get(SchematicNode, subcategory_id)
@@ -2821,6 +2832,8 @@ def update_schematic(schematic_id: int, payload: SchematicUpdate, session: Sessi
     # дивимось model_fields_set: адмінка надсилає subcategory_id завжди, і
     # null означає «без категорії», а не «не змінювати».
     bound_provided = bool({"subcategory_id", "schematic_node_id", "schematic_model_id"} & getattr(payload, "model_fields_set", set()))
+    if bound_provided:
+        _reject_stale_admin(payload)
     _bound_node_id = payload.schematic_node_id if payload.schematic_node_id is not None else payload.subcategory_id
     _bound_model_id = payload.schematic_model_id
     if bound_provided and _bound_node_id is None and _bound_model_id is None:

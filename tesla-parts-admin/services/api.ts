@@ -1598,9 +1598,13 @@ export const ApiService = {
     const res = await _authenticatedFetch(`${API_URL}/schematics`, {
       method: 'POST',
       headers: getHeaders(),
-      body: JSON.stringify(data),
+      // Ознака адмінки з деревом із каталогу: стару вкладку бекенд відхиляє (409).
+      body: JSON.stringify({ ...data, tree_from_catalog: true }),
     });
-    if (!res.ok) throw new Error('Failed to create schematic');
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({}));
+      throw new Error(typeof errorData.detail === 'string' ? errorData.detail : 'Failed to create schematic');
+    }
     return res.json();
   },
 
@@ -1608,9 +1612,12 @@ export const ApiService = {
     const res = await _authenticatedFetch(`${API_URL}/schematics/${id}`, {
       method: 'PUT',
       headers: getHeaders(),
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ...data, tree_from_catalog: true }),
     });
-    if (!res.ok) throw new Error('Failed to update schematic');
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({}));
+      throw new Error(typeof errorData.detail === 'string' ? errorData.detail : 'Failed to update schematic');
+    }
     return res.json();
   },
 

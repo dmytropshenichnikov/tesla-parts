@@ -132,7 +132,7 @@ def test_delete_subcategory_unbinds_then_manual_rebind(client):
     assert 2 in _unassigned_ids(client)
     assert 1 not in _unassigned_ids(client)
 
-    res = client.put("/schematics/2", json={"subcategory_id": 12})
+    res = client.put("/schematics/2", json={"subcategory_id": 12, "tree_from_catalog": True})
     assert res.status_code == 200, res.text
     assert _schematic(client, 2)["schematic_node_id"] == 12
     assert 2 not in _unassigned_ids(client)

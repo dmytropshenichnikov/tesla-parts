@@ -461,6 +461,8 @@ class SchematicBase(BaseModel):
 
 class SchematicCreate(SchematicBase):
     hotspots: List[SchematicHotspotCreate] = []
+    # Адмінка з деревом із каталогу; стара вкладка шле старі id вузлів.
+    tree_from_catalog: bool = False
 
 
 class SchematicUpdate(BaseModel):
@@ -476,6 +478,7 @@ class SchematicUpdate(BaseModel):
     schematic_model_id: int | None = None
     subcategory_id: int | None = None
     hotspots: List[SchematicHotspotCreate] | None = None
+    tree_from_catalog: bool = False
 
     @field_validator("rotation_deg", mode="before")
     @classmethod
