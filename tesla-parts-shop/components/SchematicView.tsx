@@ -41,6 +41,25 @@ interface SchematicViewProps {
 const compactCode = (value?: string) =>
   (value || '').toLowerCase().replace(/[^0-9a-zа-яіїєґ]/g, '');
 
+const VARIANT_CODE_RE = /^([0-9A-Za-z]+(?:-[0-9A-Za-z]+)*)\s+-\s+/;
+const variantCode = (name?: string): string => {
+  const match = (name || '').trim().match(VARIANT_CODE_RE);
+  return match ? match[1] : '';
+};
+
+// Для порівняння варіантів ширше: «КОД- назва», «КОД1, КОД2 - назва».
+const VARIANT_CODES_RE = /^([0-9A-Za-z]+(?:-[0-9A-Za-z]+)*(?:\s*,\s*[0-9A-Za-z]+(?:-[0-9A-Za-z]+)*)*)\s*-\s+/;
+
+/** Варіанти точки мають різні коди (різні деталі на одній позиції). */
+const hasDistinctVariantCodes = (hotspot: SchematicHotspot): boolean => {
+  const codes = new Set(
+    (hotspot.variants || [])
+      .map((variant) => compactCode(((variant.name || '').trim().match(VARIANT_CODES_RE) || [])[1]))
+      .filter(Boolean)
+  );
+  return codes.size > 1;
+};
+
 /**
  * Код точки для показу на вітрині: власний `part_number`, а якщо він порожній -
  * префікс «код -» з назви першого варіанта (у схемі 174 коди точок 1 і 12
@@ -50,9 +69,10 @@ const compactCode = (value?: string) =>
 const hotspotDisplayCode = (hotspot: SchematicHotspot): string => {
   const own = (hotspot.part_number || '').trim();
   if (own) return own;
-  const firstName = (hotspot.variants?.[0]?.name || '').trim();
-  const match = firstName.match(/^([0-9A-Za-z]+(?:-[0-9A-Za-z]+)*)\s+-\s+/);
-  return match ? match[1] : '';
+  // Різні коди у варіантів - спільного коду точки немає: код першого варіанта
+  // в заголовку вводив би в оману (кожен варіант показує свій код сам).
+  if (hasDistinctVariantCodes(hotspot)) return '';
+  return variantCode(hotspot.variants?.[0]?.name);
 };
 
 /**
@@ -65,6 +85,9 @@ const hotspotDisplayCode = (hotspot: SchematicHotspot): string => {
 const variantDisplayName = (hotspot: SchematicHotspot, variant: HotspotVariant): string => {
   const original = (variant.name || '').trim();
   if (!original) return original;
+  // Різні деталі на одній точці: повна назва товару з його кодом, інакше
+  // після вирізання коду й назви точки лишалось лише «Tesla Model 3».
+  if (hasDistinctVariantCodes(hotspot)) return original;
   let label = original;
   const partNumber = hotspotDisplayCode(hotspot);
   if (partNumber) {
@@ -695,7 +718,7 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
       image: productImage || getFullImageUrl(schematic?.image_url || ''),
       description: `Оригінальний парт-номер: ${hotspotDisplayCode(hotspot) || 'н/д'}. Вузол: ${schematic?.title || ''}`,
       inStock: variant?.inStock ?? true,
-      detail_number: hotspotDisplayCode(hotspot) || undefined,
+      detail_number: hotspotDisplayCode(hotspot) || variantCode(variant?.name) || undefined,
       part_type: hotspot.product?.part_type || variant?.type || 'original'
     };
 
