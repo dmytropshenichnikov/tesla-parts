@@ -2495,14 +2495,11 @@ export const SchematicManager: React.FC = () => {
     return catalogProducts.filter((product) => {
       if (onlyInStock && !product.inStock) return false;
 
-      // Покоління схеми - строго: товар має лежати в гілці покоління схеми
-      // (Classic-схема не показує товари Refresh). Працює за тим самим
-      // перемикачем, що й модель: явний «Весь каталог» або знятий чекбокс
-      // «Тільки товари цієї моделі» лишають ручний обхід.
+      // Фільтр покоління - лише в області «Ця підсистема»; «Уся модель» - усі покоління.
       if (
         schematicGenerationNode &&
         generationBranchProducts > 0 &&
-        pickerScope !== 'all' &&
+        pickerScope === 'node' &&
         filterBySchematicModel &&
         !productWithinGeneration(product, schematicGenerationNode.id)
       ) {
