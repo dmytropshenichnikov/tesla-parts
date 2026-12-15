@@ -8,7 +8,7 @@ from sqlalchemy import and_, or_, update, text, inspect as sa_inspect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
-from database import get_session
+from database import engine, get_session
 from models import Category, Schematic, SchematicHotspot, SchematicModel, SchematicNode, Product, ProductSubcategoryLink, Subcategory
 from schemas import (
     SchematicRead,
@@ -25,6 +25,26 @@ from services.image_uploader import image_uploader
 from services.pricing import compute_price_fields, get_exchange_rate
 
 router = APIRouter(prefix="/schematics", tags=["schematics"])
+
+
+def _tree_read_only():
+    """Дерево схем будується з каталогу (services/schematic_tree_sync.py)."""
+    raise HTTPException(
+        status_code=409,
+        detail="Структура схем береться з каталогу. Змініть її в розділі «Категорії».",
+    )
+
+
+def _bind_to_catalog(session: Session, schematic: Schematic, node_id: Optional[int]) -> None:
+    """Вузол дерева схем = підкатегорія каталогу з тим самим id."""
+    from services.schematic_tree_sync import sync_schematic_tree_now
+    schematic.catalog_subcategory_id = (
+        node_id if node_id is not None and session.get(Subcategory, node_id) is not None else None
+    )
+    session.add(schematic)
+    session.commit()
+    sync_schematic_tree_now(engine)
+    session.expire_all()
 
 PHOTO_PLACEMENTS = {"photo", "none", "left", "right", "top", "bottom"}
 
@@ -2149,7 +2169,7 @@ def get_schematic_tree(session: Session = Depends(get_session)):
     }
 
 
-@router.post("/tree/models", dependencies=[Depends(get_current_admin)])
+@router.post("/tree/models", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
 async def create_schematic_model(request: Request, session: Session = Depends(get_session)):
     data: dict = {}
     file = None
@@ -2191,7 +2211,7 @@ async def create_schematic_model(request: Request, session: Session = Depends(ge
     return {"id": model.id, "name": model.name, "image": model.image}
 
 
-@router.put("/tree/models/{model_id}", dependencies=[Depends(get_current_admin)])
+@router.put("/tree/models/{model_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
 async def update_schematic_model(model_id: int, request: Request, session: Session = Depends(get_session)):
     model = session.get(SchematicModel, model_id)
     if not model:
@@ -2254,7 +2274,7 @@ def _delete_schematic_node_map_rows(session: Session, node_ids):
         )
 
 
-@router.delete("/tree/models/{model_id}", dependencies=[Depends(get_current_admin)])
+@router.delete("/tree/models/{model_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
 def delete_schematic_model(model_id: int, session: Session = Depends(get_session)):
     model = session.get(SchematicModel, model_id)
     if not model:
@@ -2291,7 +2311,7 @@ def delete_schematic_model(model_id: int, session: Session = Depends(get_session
     return {"ok": True}
 
 
-@router.post("/tree/models/reorder", dependencies=[Depends(get_current_admin)])
+@router.post("/tree/models/reorder", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
 def reorder_schematic_models(payload: List[dict], session: Session = Depends(get_session)):
     updated = 0
     for item in payload:
@@ -2344,7 +2364,7 @@ def _validate_epc_image_bytes(data: bytes) -> None:
     except Exception:
         raise HTTPException(status_code=400, detail="Файл не є коректним зображенням")
 
-@router.post("/tree/nodes", dependencies=[Depends(get_current_admin)])
+@router.post("/tree/nodes", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
 async def create_schematic_node(
     model_id: int = Form(...),
     name: str = Form(...),
@@ -2398,7 +2418,7 @@ async def create_schematic_node(
     }
 
 
-@router.put("/tree/nodes/{node_id}", dependencies=[Depends(get_current_admin)])
+@router.put("/tree/nodes/{node_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
 async def update_schematic_node(
     node_id: int,
     name: str = Form(...),
@@ -2546,7 +2566,7 @@ async def update_schematic_node(
     }
 
 
-@router.delete("/tree/nodes/{node_id}", dependencies=[Depends(get_current_admin)])
+@router.delete("/tree/nodes/{node_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
 def delete_schematic_node(node_id: int, session: Session = Depends(get_session)):
     node = session.get(SchematicNode, node_id)
     if not node:
@@ -2582,7 +2602,7 @@ def delete_schematic_node(node_id: int, session: Session = Depends(get_session))
     return {"ok": True}
 
 
-@router.post("/tree/nodes/reorder", dependencies=[Depends(get_current_admin)])
+@router.post("/tree/nodes/reorder", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
 def reorder_schematic_nodes(payload: List[dict], session: Session = Depends(get_session)):
     updated = 0
     for item in payload:
@@ -2753,6 +2773,7 @@ def create_schematic(payload: SchematicCreate, session: Session = Depends(get_se
         session.add(hotspot)
     
     session.commit()
+    _bind_to_catalog(session, schematic, subcategory_id)
     return get_schematic(schematic.id, session)
 
 @router.put("/{schematic_id}", response_model=SchematicRead, dependencies=[Depends(get_current_admin)])
@@ -2865,6 +2886,8 @@ def update_schematic(schematic_id: int, payload: SchematicUpdate, session: Sessi
             session.add(hotspot)
         session.commit()
         
+    if bound_provided:
+        _bind_to_catalog(session, schematic, _bound_node_id)
     return get_schematic(schematic.id, session)
 
 @router.delete("/{schematic_id}", dependencies=[Depends(get_current_admin)])
