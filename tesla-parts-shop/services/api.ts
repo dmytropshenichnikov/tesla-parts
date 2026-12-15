@@ -64,6 +64,8 @@ export interface ProductFilter {
   is_popular?: boolean;
 }
 
+let schematicCoveragePromise: Promise<Set<number>> | null = null;
+
 export const api = {
   getProducts: async (filters: ProductFilter = {}): Promise<Product[]> => {
     const params = new URLSearchParams();
@@ -567,6 +569,23 @@ export const api = {
       console.warn('Failed to load schematic level data', e);
       return { sections: [], model_schematics: [], generation_schematics: [] };
     }
+  },
+
+  /** Id підкатегорій каталогу, у гілці яких є схема (значок «Є схема»). Кеш на сесію. */
+  getSchematicCatalogCoverage: (): Promise<Set<number>> => {
+    if (!schematicCoveragePromise) {
+      schematicCoveragePromise = apiFetch('/schematics/catalog-coverage')
+        .then((res) => {
+          if (!res.ok) throw new Error(`catalog-coverage ${res.status}`);
+          return res.json();
+        })
+        .then((data) => new Set<number>((data.subcategory_ids || []).map(Number)))
+        .catch(() => {
+          schematicCoveragePromise = null;
+          return new Set<number>();
+        });
+    }
+    return schematicCoveragePromise;
   },
 
   /**

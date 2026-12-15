@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Subcategory } from '../types';
 import { ChevronRight, Folder } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { thumbUrl, onThumbError } from '../utils/imageUrl';
 import { mediaUrl } from '../utils/media';
+import { api } from '../services/api';
 
 interface SubcategoryCardProps {
   subcategory: Subcategory;
@@ -17,6 +18,17 @@ const SubcategoryCard: React.FC<SubcategoryCardProps> = ({
   // Картка показує максимум 192×108 CSS px - мініатюри 480px цілком досить
   const cardImage = mediaUrl(subcategory.image);
   const thumb = thumbUrl(cardImage);
+  // Значок «Є схема»: схема прив'язана до цієї підкатегорії або її гілки
+  const [hasSchematic, setHasSchematic] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    api.getSchematicCatalogCoverage().then((ids) => {
+      if (alive) setHasSchematic(ids.has(Number(subcategory.id)));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [subcategory.id]);
   return (
     <Link
       to={to}
@@ -53,6 +65,14 @@ const SubcategoryCard: React.FC<SubcategoryCardProps> = ({
         {subcategory.code && (
           <span className="text-xs sm:text-sm text-gray-600 bg-gray-100 px-2 py-0.5 rounded inline-block mt-1 sm:mt-2">
             {subcategory.code}
+          </span>
+        )}
+        {hasSchematic && (
+          <span
+            data-testid={`subcategory-has-schematic-${subcategory.id}`}
+            className="text-xs sm:text-sm text-tesla-red bg-red-50 px-2 py-0.5 rounded inline-block mt-1 sm:mt-2 ml-1"
+          >
+            Є схема
           </span>
         )}
       </div>
