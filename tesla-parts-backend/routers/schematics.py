@@ -1,11 +1,10 @@
-import io
 import json
+import logging
 import re
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form, Query
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from sqlmodel import Session, select, func, col, delete
-from sqlalchemy import and_, or_, update, text, inspect as sa_inspect
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import selectinload
 
 from database import get_session
@@ -23,6 +22,7 @@ from schemas import (
 from dependencies import get_current_admin
 from services.image_uploader import image_uploader
 from services.pricing import compute_price_fields, get_exchange_rate
+from services.schematic_tree_sync import sync_schematic_tree_now
 
 router = APIRouter(prefix="/schematics", tags=["schematics"])
 
@@ -46,13 +46,15 @@ def _reject_stale_admin(payload) -> None:
 
 def _bind_to_catalog(session: Session, schematic: Schematic, node_id: Optional[int]) -> None:
     """Вузол дерева схем = підкатегорія каталогу з тим самим id."""
-    from services.schematic_tree_sync import sync_schematic_tree_now
     schematic.catalog_subcategory_id = (
         node_id if node_id is not None and session.get(Subcategory, node_id) is not None else None
     )
     session.add(schematic)
     session.commit()
-    sync_schematic_tree_now(session.get_bind())
+    try:
+        sync_schematic_tree_now(session.get_bind())
+    except Exception:  # схему збережено; шлях оновить наступна перебудова
+        logging.getLogger(__name__).exception("schematic tree sync failed")
     session.expire_all()
 
 PHOTO_PLACEMENTS = {"photo", "none", "left", "right", "top", "bottom"}
@@ -1378,8 +1380,7 @@ def _is_generation_node(
 
 
 def _sync_schematic_placements(session, subcategory_ids) -> int:
-    # Дерево схем незалежне: синхронізація схем за вузлами каталогу магазину
-    # більше не виконується (схеми прив'язані до schematic_nodes).
+    # Шлях схем оновлює перебудова дерева з каталогу (services/schematic_tree_sync.py).
     return 0
 
 
@@ -1394,7 +1395,7 @@ def get_schematic_catalog_coverage(session: Session = Depends(get_session)):
     for sid in session.exec(
         select(Schematic.catalog_subcategory_id).where(Schematic.catalog_subcategory_id.is_not(None))
     ).all():
-        current = sid[0] if isinstance(sid, tuple) else sid
+        current = sid
         while current is not None and current not in covered:
             covered.add(current)
             current = parent.get(current)
@@ -1420,8 +1421,7 @@ def get_schematics_for_subcategory(
         if item.parent_id is not None:
             shop_children.setdefault(item.parent_id, []).append(item)
 
-    # Мітка розділу/підсистеми для відповіді береться з шляху САМОГО
-    # магазинного вузла (опис вузла магазину, не міст між деревами).
+    # Мітка розділу/підсистеми - з шляху самого вузла каталогу.
     chain = _subcategory_chain(subcategory, shop_by_id)
     filtered = [n for n in chain if not _is_generation_subcategory(n)]
     if len(filtered) >= 2:
@@ -1994,23 +1994,21 @@ def _owns_name_conditions(
 
 
 def cascade_category_rename(session: Session, old_name: str, new_name: str) -> int:
-    # Дерево схем незалежне від каталогу магазину: перейменування категорії
-    # магазину більше НЕ чіпає тексти схем. Повертаємо 0 для сумісності викликів.
+    # Тексти схем оновлює перебудова дерева з каталогу; 0 - для сумісності викликів.
     return 0
 
 
 def cascade_subcategory_rename(session: Session, subcategory: Subcategory, old_name: str, new_name: str) -> int:
-    # Дерево схем незалежне від каталогу магазину: перейменування підкатегорії
-    # магазину більше НЕ чіпає тексти схем. Повертаємо 0 для сумісності викликів.
+    # Тексти схем оновлює перебудова дерева з каталогу; 0 - для сумісності викликів.
     return 0
 
 
 @router.get("/model-options")
 def get_schematic_model_options(session: Session = Depends(get_session)):
-    """Опції моделей і поколінь для редактора схем — з ДЕРЕВА СХЕМ.
+    """Опції моделей і поколінь з дерева схем (= категорії каталогу).
 
-    Модель дерева схем = окремий пункт зі списком поколінь (вузли дерева
-    схем із роками в code). Каталог магазину не читається.
+    Порожні моделі й покоління теж повертаються: адмінці вони потрібні для
+    першої схеми, вітрина ховає їх сама.
     """
     models = _epc_models(session)
     names = [m.name for m in models if m.name]
@@ -2201,451 +2199,18 @@ def get_schematic_tree(session: Session = Depends(get_session)):
     }
 
 
-@router.post("/tree/models", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
-async def create_schematic_model(request: Request, session: Session = Depends(get_session)):
-    data: dict = {}
-    file = None
-    if "application/json" in request.headers.get("content-type", ""):
-        data = await request.json()
-    else:
-        form = await request.form()
-        data = dict(form)
-        raw_file = form.get("file")
-        if raw_file is not None and getattr(raw_file, "filename", None):
-            file = raw_file
-    name = str(data.get("name") or "").strip()
-    if not name:
-        raise HTTPException(status_code=400, detail="Вкажіть назву моделі")
-    # Дубль - лише точний збіг назви: префікс існуючої моделі не привід відмовляти.
-    if any(_norm_key(m.name) == _norm_key(name) for m in _epc_models(session)):
-        raise HTTPException(status_code=400, detail="Модель із такою назвою вже є в дереві схем")
-    image_url = data.get("image") or None
-    if file is not None:
-        _validate_epc_image_bytes(await file.read())
-        await file.seek(0)
-        image_url = await image_uploader.upload_image(file, folder="tesla-parts/schematic-models")
-        if not image_url:
-            raise HTTPException(status_code=502, detail="Не вдалося завантажити фото на сервер або обробити його")
-    sort_raw = data.get("sort_order")
-    show_raw = data.get("show_in_schematics")
-    show_value = True
-    if show_raw is not None:
-        show_value = show_raw is True or str(show_raw).lower() in ("1", "true", "yes", "on")
-    model = SchematicModel(
-        name=name,
-        image=image_url,
-        sort_order=int(sort_raw or 0),
-        show_in_schematics=show_value,
-    )
-    session.add(model)
-    session.commit()
-    session.refresh(model)
-    return {"id": model.id, "name": model.name, "image": model.image}
-
-
-@router.put("/tree/models/{model_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
-async def update_schematic_model(model_id: int, request: Request, session: Session = Depends(get_session)):
-    model = session.get(SchematicModel, model_id)
-    if not model:
-        raise HTTPException(status_code=404, detail="Модель дерева схем не знайдено")
-    data: dict = {}
-    file = None
-    if "application/json" in request.headers.get("content-type", ""):
-        data = await request.json()
-    else:
-        form = await request.form()
-        data = dict(form)
-        raw_file = form.get("file")
-        if raw_file is not None and getattr(raw_file, "filename", None):
-            file = raw_file
-    if data.get("name"):
-        model.name = str(data["name"]).strip()
-    if "sort_order" in data and data.get("sort_order") not in (None, ""):
-        model.sort_order = int(data["sort_order"])
-    if "show_in_schematics" in data and data.get("show_in_schematics") is not None:
-        raw_show = data["show_in_schematics"]
-        model.show_in_schematics = raw_show is True or str(raw_show).lower() in ("1", "true", "yes", "on")
-    if file is not None:
-        _validate_epc_image_bytes(await file.read())
-        await file.seek(0)
-        uploaded_url = await image_uploader.upload_image(file, folder="tesla-parts/schematic-models")
-        if not uploaded_url:
-            session.rollback()
-            raise HTTPException(status_code=502, detail="Не вдалося завантажити фото на сервер або обробити його")
-        model.image = uploaded_url
-    elif "image" in data:
-        model.image = data.get("image") or None
-    session.add(model)
-    session.commit()
-    session.refresh(model)
-    return {"id": model.id, "name": model.name, "image": model.image}
-
-
-def _delete_schematic_node_map_rows(session: Session, node_ids):
-    """Удаляет строки schematic_node_map для узлов - в той же транзакции.
-
-    Таблица schematic_node_map создана только миграцией
-    scripts/migrate_epc_tree.py (FK на schematic_nodes.id, NO ACTION),
-    в models.py ее нет, create_all ее не создает. Поэтому в sqlite/тестах
-    таблицы может не быть - тогда пропуск. В Postgres без очистки карты
-    удаление узла или модели падает по FK, хотя схемы уже обнулены.
-    Смысл карты - связь магазинного раздела с узлом дерева схем, при
-    удалении узла строка карты не нужна, поэтому удаляем, а не обнуляем.
-    """
-    if not node_ids:
-        return
-    # Инспектор именно от сессии: inspect(engine) берет отдельное соединение
-    # пула, и его возврат/rollback на общем (StaticPool в тестах) соединении
-    # откатывал бы уже выполненный UPDATE схем в этой же транзакции.
-    if not sa_inspect(session.connection()).has_table("schematic_node_map"):
-        return
-    for nid in node_ids:
-        session.execute(
-            text("DELETE FROM schematic_node_map WHERE schematic_node_id = :node_id"),
-            {"node_id": nid},
-        )
-
-
-@router.delete("/tree/models/{model_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
-def delete_schematic_model(model_id: int, session: Session = Depends(get_session)):
-    model = session.get(SchematicModel, model_id)
-    if not model:
-        raise HTTPException(status_code=404, detail="Модель дерева схем не знайдено")
-    node_ids = [
-        n.id for n in session.exec(
-            select(SchematicNode).where(SchematicNode.model_id == model_id)
-        ).all()
-    ]
-    if node_ids:
-        # Схеми не блокуємо: вони переходять у «Без категорії».
-        session.exec(
-            update(Schematic)
-            .where(Schematic.schematic_node_id.in_(node_ids))
-            .values(schematic_node_id=None)
-        )
-        _delete_schematic_node_map_rows(session, node_ids)
-        nodes = session.exec(select(SchematicNode).where(SchematicNode.model_id == model_id)).all()
-        by_id = {n.id: n for n in nodes}
-
-        def depth_of(item) -> int:
-            return len(_epc_node_chain(item, by_id))
-
-        try:
-            # По одному з flush: пакетний DELETE ламає порядок батьків/дітей (FK).
-            for target in sorted(nodes, key=depth_of, reverse=True):
-                session.delete(target)
-                session.flush()
-        except SQLAlchemyError:
-            session.rollback()
-            raise HTTPException(status_code=400, detail="Не вдалося видалити вузли моделі")
-    session.delete(model)
-    session.commit()
-    return {"ok": True}
-
-
-@router.post("/tree/models/reorder", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
-def reorder_schematic_models(payload: List[dict], session: Session = Depends(get_session)):
-    updated = 0
-    for item in payload:
-        model = session.get(SchematicModel, int(item["id"]))
-        if not model:
-            continue
-        model.sort_order = int(item["sort_order"])
-        session.add(model)
-        updated += 1
-    session.commit()
-    return {"updated": updated}
-
-
-# Сентинел верхнего уровня для PUT /tree/nodes/{id}: parent_id=-1 означает
-# «поднять узел на верхний уровень модели» (parent_id=None в записи).
-# parent_id=None в Form по-прежнему значит «поле не прислали» - такие старые
-# запросы родителя не меняют (обратная совместимость редактирования имени/фото).
-EPC_ROOT_PARENT_ID_SENTINEL = -1
-
-
-def _validated_epc_parent(session, model_id: int, parent_id, node_id=None):
-    if parent_id is None:
-        return None
-    parent = session.get(SchematicNode, parent_id)
-    if parent is None or parent.model_id != model_id:
-        raise HTTPException(status_code=400, detail="Батьківський вузол не належить цій моделі")
-    if node_id is not None:
-        if parent_id == node_id:
-            raise HTTPException(status_code=400, detail="Вузол не може бути своїм батьком")
-        nodes = session.exec(select(SchematicNode).where(SchematicNode.model_id == model_id)).all()
-        children = _epc_children_map(nodes)
-        if parent_id in _epc_subtree_ids(node_id, children):
-            raise HTTPException(status_code=400, detail="Не можна перемістити вузол усередину себе самого")
-    return parent
-
-
-def _validate_epc_image_bytes(data: bytes) -> None:
-    """Фото вузла має бути справжнім зображенням, інакше - явна помилка, а не тиша."""
-    if not data:
-        raise HTTPException(status_code=400, detail="Порожній файл фото")
-    try:
-        from PIL import Image
-
-        with Image.open(io.BytesIO(data)) as im:
-            im.load()
-            if not im.format:
-                raise ValueError("unknown image format")
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(status_code=400, detail="Файл не є коректним зображенням")
-
-@router.post("/tree/nodes", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
-async def create_schematic_node(
-    model_id: int = Form(...),
-    name: str = Form(...),
-    code: Optional[str] = Form(None),
-    parent_id: Optional[int] = Form(None),
-    image: Optional[str] = Form(None),
-    photo_placement: Optional[str] = Form(None),
-    file: UploadFile = File(None),
-    sort_order: Optional[int] = Form(None),
-    session: Session = Depends(get_session)
-):
-    model = session.get(SchematicModel, model_id)
-    if not model:
-        raise HTTPException(status_code=400, detail="Модель дерева схем не знайдено")
-    clean_name = (name or "").strip()
-    if not clean_name:
-        raise HTTPException(status_code=400, detail="Вкажіть назву вузла")
-    _validated_epc_parent(session, model_id, parent_id)
-    clean_placement = _normalize_photo_placement(photo_placement)
-    image_url = image
-    if file and file.filename:
-        _validate_epc_image_bytes(await file.read())
-        await file.seek(0)
-        image_url = await image_uploader.upload_image(file, folder="tesla-parts/schematic-nodes")
-        if not image_url:
-            raise HTTPException(status_code=502, detail="Не вдалося завантажити фото на сервер або обробити його")
-    if sort_order is None:
-        query = select(func.min(SchematicNode.sort_order)).where(SchematicNode.model_id == model_id)
-        if parent_id is None:
-            query = query.where(SchematicNode.parent_id.is_(None))
-        else:
-            query = query.where(SchematicNode.parent_id == parent_id)
-        min_order = session.exec(query).one()
-        sort_order = (min_order - 10) if min_order is not None else 0
-    node = SchematicNode(
-        model_id=model_id,
-        parent_id=parent_id,
-        name=clean_name,
-        code=(code or None),
-        image=image_url,
-        photo_placement=(clean_placement or "left"),
-        sort_order=sort_order,
-    )
-    session.add(node)
-    session.commit()
-    session.refresh(node)
-    return {
-        "id": node.id, "name": node.name, "code": node.code, "image": node.image,
-        "parent_id": node.parent_id, "model_id": node.model_id,
-        "photo_placement": node.photo_placement or "left", "sort_order": node.sort_order,
-    }
-
-
-@router.put("/tree/nodes/{node_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
-async def update_schematic_node(
-    node_id: int,
-    name: str = Form(...),
-    code: Optional[str] = Form(None),
-    parent_id: Optional[int] = Form(None),
-    image: Optional[str] = Form(None),
-    photo_placement: Optional[str] = Form(None),
-    file: UploadFile = File(None),
-    sort_order: Optional[int] = Form(None),
-    target_model_id: Optional[int] = Form(None),
-    session: Session = Depends(get_session)
-):
-    node = session.get(SchematicNode, node_id)
-    if not node:
-        raise HTTPException(status_code=404, detail="Вузол дерева схем не знайдено")
-    clean_name = (name or "").strip()
-    if not clean_name:
-        raise HTTPException(status_code=400, detail="Вкажіть назву вузла")
-    # Перемещение узла: валидируем до любых мутаций, чтобы отказ (400) не
-    # оставлял полупримененное имя/code в сессии. parent_id=-1 - сентинел
-    # верхнего уровня (см. EPC_ROOT_PARENT_ID_SENTINEL); parent_id=None -
-    # поле не прислали, родителя не трогаем.
-    # Кросс-модельный перенос (замороженный контракт с фронтом):
-    # target_model_id отсутствует или равен текущей модели - старое
-    # поведение; другая модель - перенос всего поддерева в целевую,
-    # parent_id=-1 = верхний уровень целевой модели.
-    target_parent_id = node.parent_id
-    parent_changed = False
-    cross_model = target_model_id is not None and target_model_id != node.model_id
-    subtree_ids = []
-    if cross_model:
-        if session.get(SchematicModel, target_model_id) is None:
-            raise HTTPException(status_code=400, detail="Цільову модель дерева схем не знайдено")
-        effective_code = (code or None) if code is not None else node.code
-        if _is_generation_code(effective_code):
-            raise HTTPException(
-                status_code=400,
-                detail="Вузол покоління не можна переміщувати між моделями: покоління має лишатися у своїй моделі",
-            )
-        # Потомки считаем по дереву до переноса (узлы еще в старой модели).
-        all_nodes_cross = session.exec(select(SchematicNode)).all()
-        subtree_ids = _epc_subtree_ids(node_id, _epc_children_map(all_nodes_cross))
-        if parent_id is None or parent_id == EPC_ROOT_PARENT_ID_SENTINEL:
-            target_parent_id = None
-        else:
-            target_parent_id = parent_id
-            if target_parent_id in subtree_ids:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Не можна перемістити вузол усередину себе або свого нащадка",
-                )
-            _validated_epc_parent(session, target_model_id, target_parent_id, node_id=node_id)
-        parent_changed = True
-        # Коллизия имени у целевого родителя: нормализованное сравнение
-        # как везде в файле (_norm_key). Проверяем до любых мутаций.
-        dup_query = select(SchematicNode).where(
-            SchematicNode.model_id == target_model_id,
-            SchematicNode.id != node.id,
-        )
-        if target_parent_id is None:
-            dup_query = dup_query.where(SchematicNode.parent_id.is_(None))
-        else:
-            dup_query = dup_query.where(SchematicNode.parent_id == target_parent_id)
-        for sibling in session.exec(dup_query).all():
-            if sibling.id in subtree_ids:
-                continue
-            if _norm_key(sibling.name) == _norm_key(clean_name):
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"У цільовій моделі вже є вузол з такою назвою: {sibling.name}",
-                )
-    elif parent_id is not None:
-        target_parent_id = None if parent_id == EPC_ROOT_PARENT_ID_SENTINEL else parent_id
-        if target_parent_id != node.parent_id:
-            parent_changed = True
-            if target_parent_id is not None:
-                _validated_epc_parent(session, node.model_id, target_parent_id, node_id=node_id)
-            effective_code = (code or None) if code is not None else node.code
-            if target_parent_id is not None and _is_generation_code(effective_code):
-                raise HTTPException(
-                    status_code=400,
-                    detail="Вузол покоління не можна переміщувати під інший вузол: покоління має лишатися на верхньому рівні моделі",
-                )
-    node.name = clean_name
-    # code оновлюємо лише коли поле справді надіслали: без нього роки покоління
-    # не мають затиратися (як у старої помилки з підкатегоріями каталогу).
-    if code is not None:
-        node.code = code or None
-    clean_placement = _normalize_photo_placement(photo_placement)
-    if clean_placement is not None:
-        node.photo_placement = clean_placement
-    if file and file.filename:
-        _validate_epc_image_bytes(await file.read())
-        await file.seek(0)
-        uploaded_url = await image_uploader.upload_image(file, folder="tesla-parts/schematic-nodes")
-        if not uploaded_url:
-            session.rollback()
-            raise HTTPException(status_code=502, detail="Не вдалося завантажити фото на сервер або обробити його")
-        node.image = uploaded_url
-    elif image is not None:
-        node.image = image or None
-    if parent_changed:
-        if sort_order is None:
-            # Без явного sort_order узел встает в конец нового родителя:
-            # max(sort_order соседей) + 1, а не тащит старое число с коллизиями.
-            # Запрос до смены parent_id: узел еще не в новом списке соседей,
-            # себя дополнительно исключаем фильтром.
-            siblings_query = select(SchematicNode).where(
-                SchematicNode.model_id == (target_model_id if cross_model else node.model_id),
-                SchematicNode.id != node.id,
-            )
-            if target_parent_id is None:
-                siblings_query = siblings_query.where(SchematicNode.parent_id.is_(None))
-            else:
-                siblings_query = siblings_query.where(SchematicNode.parent_id == target_parent_id)
-            siblings = session.exec(siblings_query).all()
-            node.sort_order = max((s.sort_order or 0 for s in siblings), default=-1) + 1
-        node.parent_id = target_parent_id
-    if cross_model:
-        # Транзакционно в той же сессии: model_id всего поддерева ->
-        # целевая; схемы поддерева - schematic_model_id целевая и
-        # subcategory_id=None; строки schematic_node_map удаляем.
-        # Внутренняя структура и сортировки поддерева не трогаем.
-        for sub_id in subtree_ids:
-            sub_node = session.get(SchematicNode, sub_id)
-            if sub_node is not None:
-                sub_node.model_id = target_model_id
-                session.add(sub_node)
-        if subtree_ids:
-            session.exec(
-                update(Schematic)
-                .where(Schematic.schematic_node_id.in_(subtree_ids))
-                .values(schematic_model_id=target_model_id, subcategory_id=None)
-            )
-            _delete_schematic_node_map_rows(session, subtree_ids)
-    if sort_order is not None:
-        node.sort_order = sort_order
-    session.add(node)
-    session.commit()
-    session.refresh(node)
-    return {
-        "id": node.id, "name": node.name, "code": node.code, "image": node.image,
-        "parent_id": node.parent_id, "model_id": node.model_id,
-        "photo_placement": node.photo_placement or "left", "sort_order": node.sort_order,
-    }
-
-
-@router.delete("/tree/nodes/{node_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
-def delete_schematic_node(node_id: int, session: Session = Depends(get_session)):
-    node = session.get(SchematicNode, node_id)
-    if not node:
-        raise HTTPException(status_code=404, detail="Вузол дерева схем не знайдено")
-    nodes = session.exec(select(SchematicNode).where(SchematicNode.model_id == node.model_id)).all()
-    children = _epc_children_map(nodes)
-    subtree = _epc_subtree_ids(node_id, children)
-    # Схеми не блокуємо: прив'язані до піддерева переходять у «Без категорії»,
-    # інакше confirm у UI обіцяв би більше, ніж робить бекенд.
-    session.exec(
-        update(Schematic)
-        .where(Schematic.schematic_node_id.in_(subtree))
-        .values(schematic_node_id=None)
-    )
-    # Рядки карти магазинних розділів теж вказують на вузли (FK NO ACTION) -
-    # без їх видалення commit падав у 400 на узлах з міграції дерева схем.
-    _delete_schematic_node_map_rows(session, subtree)
-    by_id = {n.id: n for n in nodes}
-    def depth_of(item) -> int:
-        return len(_epc_node_chain(item, by_id))
-    try:
-        # По одному з flush від найглибших: пакетний delete ламає порядок (FK батько/дитина).
-        for target in sorted((by_id[i] for i in subtree if i in by_id), key=depth_of, reverse=True):
-            session.delete(target)
-            session.flush()
-        session.commit()
-    except SQLAlchemyError:
-        session.rollback()
-        raise HTTPException(
-            status_code=400,
-            detail="Не вдалося видалити розділ через зв'язані записи",
-        )
-    return {"ok": True}
-
-
-@router.post("/tree/nodes/reorder", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)])
-def reorder_schematic_nodes(payload: List[dict], session: Session = Depends(get_session)):
-    updated = 0
-    for item in payload:
-        node = session.get(SchematicNode, int(item["id"]))
-        if not node:
-            continue
-        node.sort_order = int(item["sort_order"])
-        session.add(node)
-        updated += 1
-    session.commit()
-    return {"updated": updated}
+# Ручна правка дерева схем закрита: структура береться з каталогу. Маршрути
+# лишаються, щоб стара вкладка адмінки отримала зрозумілу 409.
+@router.post("/tree/models", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)], include_in_schema=False)
+@router.put("/tree/models/{model_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)], include_in_schema=False)
+@router.delete("/tree/models/{model_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)], include_in_schema=False)
+@router.post("/tree/models/reorder", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)], include_in_schema=False)
+@router.post("/tree/nodes", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)], include_in_schema=False)
+@router.put("/tree/nodes/{node_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)], include_in_schema=False)
+@router.delete("/tree/nodes/{node_id}", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)], include_in_schema=False)
+@router.post("/tree/nodes/reorder", dependencies=[Depends(get_current_admin), Depends(_tree_read_only)], include_in_schema=False)
+def edit_schematic_tree():
+    return None
 
 
 @router.get("/{schematic_id}", response_model=SchematicRead)

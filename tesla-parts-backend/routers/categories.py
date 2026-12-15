@@ -29,6 +29,9 @@ from routers.schematics import (
 )
 
 
+router = APIRouter(prefix="/categories", tags=["categories"])
+
+
 def _sync_schematic_tree(session: Session) -> None:
     """Дерево схем - відображення каталогу: перебудова після кожної зміни."""
     try:
@@ -52,8 +55,6 @@ async def _set_schematic_image(session: Session, obj, file: Optional[UploadFile]
     session.commit()
     _sync_schematic_tree(session)
     return {"id": obj.id, "schematic_image": obj.schematic_image}
-
-router = APIRouter(prefix="/categories", tags=["categories"])
 
 
 def _get_next_category_sort_order(session: Session) -> int:
