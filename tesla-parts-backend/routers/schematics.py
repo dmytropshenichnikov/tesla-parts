@@ -528,32 +528,17 @@ def _strict_generation_schematic_ids(session: Session, model, generation):
     ]
 
 
-def _merged_generation_schematic_ids(session: Session, model, generation):
-    """Id злитого набору: базове покоління + власні схеми цього покоління.
+def _strict_model_generation_condition(model: str, generation: str):
+    """Строгий SQL-відбір схем: лише ця модель І це покоління з БД.
 
-    Вітрина історично показувала на Highland усі базові схеми Model 3 плюс
-    власні рядки (власний заміщає базовий з тим самим розділом/підсистемою).
-    Це типова поведінка GET /schematics і /schematics/sections; адмінка
-    просить own_only=true і отримує лише власні схеми.
+    Поняття «базові схеми» прибране: для Highland віддаємо рівно рядки
+    generation='Highland', для Classic - рівно 'Classic'. Жодних злитих
+    наборів і жодного домішування сусіднього покоління.
     """
-    own_ids = _strict_generation_schematic_ids(session, model, generation)
-    if _is_flat_generation_request(generation):
-        return own_ids
-    base_name = _base_generation_name(session, model)
-    if _norm_key(generation) == _norm_key(base_name):
-        return own_ids
-    base_ids = _strict_generation_schematic_ids(session, model, base_name)
-    if not base_ids:
-        return own_ids
-    rows = {item.id: item for item in session.exec(select(Schematic)).all()}
-    merged: dict = {}
-    # Порядок бази зберігається; власний рядок заміщає базовий у своїй позиції.
-    for sid in list(base_ids) + list(own_ids):
-        row = rows.get(sid)
-        if row is None:
-            continue
-        merged[(_norm_key(row.section), _norm_key(row.subsystem))] = sid
-    return list(merged.values())
+    return and_(
+        func.lower(func.trim(Schematic.model)) == (model or "").strip().lower(),
+        _generation_filter_condition(generation or ""),
+    )
 
 
 def _display_generation_name(schematic, by_id: dict, has_generations: bool):
@@ -575,91 +560,6 @@ def _display_generation_name(schematic, by_id: dict, has_generations: bool):
     if gen_node is not None:
         return _generation_label(gen_node)
     return "" if has_generations else schematic.generation
-
-
-def _merged_generation_schematics(
-    session: Session, model: str, generation: Optional[str]
-) -> List[Schematic]:
-    """Схеми покоління = базовий набір + власні рядки цього покоління.
-
-    Власний рядок заміщає базовий з тим самим (розділ, підсистема): у Highland
-    так замінені 3 пари і додана власна СТЕЛЯ. Для базового покоління
-    повертається чистий базовий набір БЕЗ дедуплікації - інакше Classic
-    втратить свій дубль «ЗАХИСТИ ЗАДНІ».
-    """
-    model_name = (model or "").strip()
-    if not model_name:
-        return []
-    model_condition = func.lower(Schematic.model) == model_name.lower()
-
-    # Гілки дерева схем: базова (Classic) і цього покоління.
-    base_name = _base_generation_name(session, model_name)
-    base_branch = _generation_branch(session, model_name, base_name)
-    is_base_request = (
-        not (generation or "").strip()
-        or _norm_key(generation) == _norm_key(base_name)
-        or _is_base_generation(generation)
-    )
-    own_branch = (
-        None
-        if is_base_request
-        else _generation_branch(session, model_name, generation)
-    )
-
-    def subtree_ids(branch) -> set:
-        if branch is None:
-            return set()
-        rows = session.exec(
-            select(SchematicNode).where(SchematicNode.model_id == branch.model_id)
-        ).all()
-        children: dict = {}
-        for node in rows:
-            if node.parent_id is not None:
-                children.setdefault(node.parent_id, []).append(node.id)
-        result: set = set()
-        stack = [branch.id]
-        while stack:
-            current = stack.pop()
-            if current in result:
-                continue
-            result.add(current)
-            stack.extend(children.get(current, []))
-        return result
-
-    base_ids = subtree_ids(base_branch)
-    own_ids = subtree_ids(own_branch)
-
-    def branch_condition(ids: set):
-        if not ids:
-            return None
-        return Schematic.schematic_node_id.in_(list(ids))
-
-    base_text = _generation_filter_condition(base_name)
-    base_condition = base_text
-    if branch_condition(base_ids) is not None:
-        base_condition = or_(base_text, branch_condition(base_ids))
-    base_rows = session.exec(
-        select(Schematic).where(model_condition, base_condition).order_by(
-            Schematic.sort_order, Schematic.id
-        )
-    ).all()
-
-    own_rows: List[Schematic] = []
-    if not is_base_request and own_branch is not None:
-        own_text = _generation_filter_condition(generation or "")
-        own_condition = own_text
-        if branch_condition(own_ids) is not None:
-            own_condition = or_(own_text, branch_condition(own_ids))
-        own_rows = session.exec(
-            select(Schematic).where(model_condition, own_condition).order_by(
-                Schematic.sort_order, Schematic.id
-            )
-        ).all()
-
-    merged: dict = {}
-    for row in list(base_rows) + list(own_rows):
-        merged[(_norm_key(row.section), _norm_key(row.subsystem))] = row
-    return list(merged.values())
 
 
 def _generation_branch(session, model: str, generation: Optional[str]):
@@ -954,9 +854,8 @@ def list_schematics(
         if base_category and (not generation or generation == "Всі покоління"):
             generation = clean_model[len(base_category):].strip()
         if generation and generation not in ("Всі покоління", "all", "Усі покоління"):
-            # Без текстового SQL-фільтра за моделлю: нижче strict_ids
-            # відбирає лише схеми місця цієї моделі/покоління в дереві схем,
-            # а текст моделі у старих записах може розходитися з вузлом.
+            # Текстовий фільтр за моделлю додається нижче разом із
+            # generation - строго по колонках model і generation.
             pass
         else:
             for condition in _owns_name_conditions(
@@ -969,14 +868,13 @@ def list_schematics(
     # ланцюжки батьків (втрачений шлях категорії/підкатегорії).
 
     if target_model and generation is not None and generation not in ("Всі покоління", "all", "Усі покоління"):
-        # own_only=true (адмінка) - лише ВЛАСНІ схеми покоління, строго по
-        # місцю в дереві схем. Типово (вітрина) - злитий набір: базове
-        # покоління + власні схеми, як було історично.
-        if own_only:
-            strict_ids = _strict_generation_schematic_ids(session, target_model, generation)
-        else:
-            strict_ids = _merged_generation_schematic_ids(session, target_model, generation)
-        query = query.where(Schematic.id.in_(strict_ids or [-1]))
+        # Строго за моделлю й поколінням з БД: Highland - лише Highland,
+        # Classic - лише Classic. Поняття «базові схеми» прибране, злитих
+        # наборів немає. own_only лишається прийнятим для старих клієнтів,
+        # але вже нічого не змінює.
+        query = query.where(
+            _strict_model_generation_condition(target_model, generation)
+        )
     elif generation and generation not in ("Всі покоління", "all", "Усі покоління"):
         query = query.where(_generation_filter_condition(generation))
     # Порівняння через TRIM з обох боків: у БД трапляються записи із зайвими
@@ -1202,23 +1100,20 @@ def get_schematic_sections(
         target_model = base_category or clean_model
         if base_category and (not generation or generation == "Всі покоління"):
             generation = clean_model[len(base_category):].strip()
-        # Текстовий фільтр за моделлю додається лише у гілці без strict
-        # (нижче): strict-відбір іде за місцем у дереві схем і не повинен
-        # відрізатися збереженим текстом моделі старої схеми.
+        # Текстовий фільтр за моделлю додається нижче разом із generation -
+        # строго по колонках model і generation.
 
     if target_model and generation is not None and generation not in (
         "Всі покоління",
         "all",
         "Усі покоління",
     ):
-        # own_only=true (адмінка) - строго власні схеми покоління;
-        # типово (вітрина) - злитий набір з базовим поколінням.
-        if own_only:
-            strict_ids = _strict_generation_schematic_ids(session, target_model, generation)
-        else:
-            strict_ids = _merged_generation_schematic_ids(session, target_model, generation)
+        # Строго за моделлю й поколінням з БД. own_only лишається прийнятим
+        # для сумісності зі старими клієнтами, але більше нічого не змінює.
         schematics = session.exec(
-            query.where(Schematic.id.in_(strict_ids or [-1])).order_by(
+            query.where(
+                _strict_model_generation_condition(target_model, generation)
+            ).order_by(
                 Schematic.sort_order, Schematic.id
             )
         ).all()
@@ -2772,6 +2667,33 @@ def get_schematic(schematic_id: int, session: Session = Depends(get_session)):
         hotspots=formatted_hotspots
     )
 
+def _resolve_hotspot_part_number(session, hotspot_payload):
+    """Парт-номер точки при збереженні: ручний номер точки має пріоритет,
+    інакше беремо detail_number товару САМОЇ цієї точки (product_id або
+    першого привʼязаного варіанта). Жодного запозичення з інших точок
+    чи з «першого товару схеми» - регресія 341: код однієї точки
+    зʼявлявся на сусідній після збереження."""
+    manual = (hotspot_payload.part_number or "").strip()
+    if manual:
+        return hotspot_payload.part_number
+    product_id = hotspot_payload.product_id
+    if not product_id and hotspot_payload.variants_json:
+        try:
+            parsed_variants = json.loads(hotspot_payload.variants_json)
+        except Exception:
+            parsed_variants = []
+        if isinstance(parsed_variants, list):
+            for variant in parsed_variants:
+                if isinstance(variant, dict) and variant.get("product_id"):
+                    product_id = variant["product_id"]
+                    break
+    if product_id:
+        product = session.get(Product, product_id)
+        if product and (product.detail_number or "").strip():
+            return product.detail_number
+    return hotspot_payload.part_number
+
+
 @router.post("", response_model=SchematicRead, dependencies=[Depends(get_current_admin)])
 def create_schematic(payload: SchematicCreate, session: Session = Depends(get_session)):
     # TRIM на записі: зайвий пробіл у section/subsystem ламає точний фільтр
@@ -2822,7 +2744,7 @@ def create_schematic(payload: SchematicCreate, session: Session = Depends(get_se
             number=h.number,
             x=h.x,
             y=h.y,
-            part_number=h.part_number,
+            part_number=_resolve_hotspot_part_number(session, h),
             name=h.name,
             product_id=h.product_id,
             variants_json=h.variants_json,
@@ -2934,7 +2856,7 @@ def update_schematic(schematic_id: int, payload: SchematicUpdate, session: Sessi
                 number=h.number,
                 x=h.x,
                 y=h.y,
-                part_number=h.part_number,
+                part_number=_resolve_hotspot_part_number(session, h),
                 name=h.name,
                 product_id=h.product_id,
                 variants_json=h.variants_json,

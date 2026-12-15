@@ -266,10 +266,6 @@ export const SchematicManager: React.FC = () => {
   // «Без категорії»: схема існує, але її шляху немає в каталозі (або назви не
   // збіглись). Такі схеми не видно у фільтрі моделі — потрібен окремий режим.
   const [filterOrphans, setFilterOrphans] = useState(false);
-  // Адмінка показує ВЛАСНІ схеми покоління (як вітрина). Базові схеми Model 3/Y
-  // домішуються лише за цим перемикачем - власник не бачить 80 карток там, де
-  // в нього 4 власні схеми Highland.
-  const [showBaseSchematics, setShowBaseSchematics] = useState(false);
   // Явно обраний кліком вузол дерева схем - лише він отримує червону
   // підсвітку рядка. Автопідставлене покоління при розкритті моделі
   // підсвіткою не вважається вибором.
@@ -497,6 +493,74 @@ export const SchematicManager: React.FC = () => {
   }, [catalogTree]);
 
   /**
+   * Покоління схеми ('Classic', 'Refresh', 'Classic 2012-2016'...) → підкатегорія-
+   * покоління в каталозі тієї самої моделі. Покоління - підкатегорія ВЕРХНЬОГО
+   * рівня з кодом-роками («Classic» 2012-2016, «Refresh» 2016-2021,
+   * «Lazarus (P3)» 2025 - ...). Бекенд віддає покоління схеми разом із роками
+   * («Classic 2012-2016»), тому порівнюємо нормалізовані назви й допускаємо
+   * роки з обох боків: «Lazarus» знаходить «Lazarus (P3)», а «Classic 2012-2016»
+   * - вузол «Classic». null - покоління в дереві не знайдено: пікер лишається
+   * з фільтром лише за моделлю (як було), а мітка каже про це прямо.
+   */
+  const schematicGenerationNode = useMemo(() => {
+    if (!editingSchematic) return null;
+    const normalize = (value?: string) =>
+      (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const wantedGeneration = normalize(editingSchematic.generation);
+    if (!wantedGeneration) return null;
+    const wantedModel = normalize(formCategory || editingSchematic.model);
+    if (!wantedModel) return null;
+    const modelCategories = catalogTree.filter(
+      (category) => normalize(category.name) === wantedModel
+    );
+    const pools = modelCategories.length > 0 ? modelCategories : catalogTree;
+    let best: { sub: Subcategory; score: number } | null = null;
+    for (const category of pools) {
+      for (const sub of category.subcategories || []) {
+        if ((sub.parent_id ?? null) !== null) continue;
+        if (!isGenerationCode(sub.code)) continue;
+        const name = normalize(sub.name);
+        if (!name) continue;
+        // Точний збіг назви (або назва з роками/уточненням у дужках) важливіший
+        // за збіг за префіксом, тому серед кандидатів беремо найдовшу назву.
+        let score = 0;
+        if (name === wantedGeneration) score = 100;
+        else if (wantedGeneration.startsWith(`${name} `)) score = 80;
+        else if (name.startsWith(`${wantedGeneration} `)) score = 60;
+        if (score === 0) continue;
+        if (!best || score > best.score || (score === best.score && name.length > normalize(best.sub.name).length)) {
+          best = { sub, score };
+        }
+      }
+    }
+    return best ? best.sub : null;
+  }, [catalogTree, editingSchematic?.generation, editingSchematic?.model, formCategory]);
+
+  /**
+   * Товар належить гілці покоління? Беремо всі підкатегорії товару (основну й
+   * додаткові зв'язки productsubcategorylink) і підіймаємось ланцюжком parent_id
+   * до верхнього рівня: якщо там підкатегорія-покоління схеми - товар проходить.
+   * Товар, чиї підкатегорії лежать в іншій гілці (Refresh у схемі Classic), не
+   * проходить. Товар без жодної резолвної підкатегорії теж не проходить.
+   */
+  const productWithinGeneration = (product: Product, generationId: number) => {
+    const ids = [
+      ...(product.subcategory_ids || []),
+      ...(product.subcategory_id ? [product.subcategory_id] : []),
+    ];
+    for (const id of ids) {
+      let current = subcategoryIndex.get(id);
+      let guard = 0;
+      while (current && guard < 20) {
+        if (current.parentId === generationId) return true;
+        current = current.parentId != null ? subcategoryIndex.get(current.parentId) : undefined;
+        guard += 1;
+      }
+    }
+    return false;
+  };
+
+  /**
    * Місце вузла каталогу в схемі: модель, покоління, розділ, підсистема.
    * Джерело - прив'язка за id, тому перенесення вузла не розриває схему.
    */
@@ -688,6 +752,41 @@ export const SchematicManager: React.FC = () => {
   const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState<string>('');
+
+  /**
+   * Скільки товарів каталогу реально лежить у гілці покоління схеми.
+   * У моделях, де каталог ще не розкладено за поколіннями (Model X: розділи
+   * лежать на верхньому рівні, а тека «Classic» порожня), строге фільтрування
+   * за поколінням віддало б 0 товарів. Тому фільтр вмикаємо лише тоді, коли
+   * гілка справді наповнена, інакше лишається фільтр за моделлю.
+   */
+  const generationBranchProducts = useMemo(() => {
+    if (!schematicGenerationNode) return 0;
+    let count = 0;
+    for (const product of catalogProducts) {
+      if (productWithinGeneration(product, schematicGenerationNode.id)) count += 1;
+    }
+    return count;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogProducts, schematicGenerationNode, subcategoryIndex]);
+
+  /**
+   * Підпис покоління для мітки над пікером: сама назва, коли фільтр працює,
+   * або чесне пояснення, чому пікер звужено лише за моделлю.
+   */
+  const pickerGenerationLabel = useMemo(() => {
+    const generationName = (editingSchematic?.generation || '').trim();
+    if (!schematicGenerationNode) {
+      return generationName
+        ? `${generationName}: покоління не знайдене в каталозі`
+        : 'покоління не визначене';
+    }
+    if (generationBranchProducts === 0) {
+      return `${schematicGenerationNode.name}: у гілці немає товарів, фільтр за моделлю`;
+    }
+    return schematicGenerationNode.name;
+  }, [schematicGenerationNode, generationBranchProducts, editingSchematic?.generation]);
+
 
   // Буфер обміну для точок: одна деталь може стояти у кількох місцях схеми,
   // тому точку можна скопіювати (⌘C) і вставити (⌘V).
@@ -2117,7 +2216,6 @@ export const SchematicManager: React.FC = () => {
     showAllOfSection,
     filterOrphans,
     selectedTreeNodeId,
-    showBaseSchematics,
   ]);
 
   // Розділи беремо з підкатегорій каталогу обраної категорії.
@@ -2196,14 +2294,8 @@ export const SchematicManager: React.FC = () => {
       setLoading(true);
       void loadOrphanSchematics();
       const includeAll = filterModel === ALL_MODELS_KEY;
-      // Власні схеми покоління: адмінка не домішує базові Model 3/Y, доки
-      // власник не увімкнув «Показати базові схеми».
-      const ownOnly =
-        !includeAll && !filterOrphans && Boolean(filterModel) && !showBaseSchematics;
       // Без обраного вузла дерева покоління фільтра - лише дефолт лендингу
-      // моделі. Бекенд own_only за ним віддавав 0 для плоских схем
-      // (Model X, дефолт Classic -> arr0 за наявних 32 схем): у scope
-      // всієї моделі generation у запит не шлемо взагалі.
+      // моделі: у scope всієї моделі generation у запит не шлемо взагалі.
       const omitGenerationScope =
         !filterOrphans && !searchQuery && selectedTreeNodeId == null;
       const data = await api.getSchematics({
@@ -2216,7 +2308,6 @@ export const SchematicManager: React.FC = () => {
         q: searchQuery || undefined,
         unassigned: filterOrphans || undefined,
         include_all: includeAll || undefined,
-        own_only: ownOnly || undefined,
         signal: controller.signal
       });
       if (seq !== schematicsLoadSeqRef.current) return;
@@ -2383,6 +2474,20 @@ export const SchematicManager: React.FC = () => {
     return catalogProducts.filter((product) => {
       if (onlyInStock && !product.inStock) return false;
 
+      // Покоління схеми - строго: товар має лежати в гілці покоління схеми
+      // (Classic-схема не показує товари Refresh). Працює за тим самим
+      // перемикачем, що й модель: явний «Весь каталог» або знятий чекбокс
+      // «Тільки товари цієї моделі» лишають ручний обхід.
+      if (
+        schematicGenerationNode &&
+        generationBranchProducts > 0 &&
+        pickerScope !== 'all' &&
+        filterBySchematicModel &&
+        !productWithinGeneration(product, schematicGenerationNode.id)
+      ) {
+        return false;
+      }
+
       // Область пошуку: товари точок схем цієї підсистеми, уся модель або все
       if (pickerScope === 'node' && schemeProductIds.length > 0) {
         if (!schemeProductIds.includes(product.id)) return false;
@@ -2424,6 +2529,9 @@ export const SchematicManager: React.FC = () => {
     pickerScope,
     schemeProductIds,
     onlyInStock,
+    schematicGenerationNode,
+    generationBranchProducts,
+    subcategoryIndex,
   ]);
 
   /** Копіює точку в буфер разом із номером, парт-номером і варіантами. */
@@ -2759,6 +2867,14 @@ export const SchematicManager: React.FC = () => {
       setFormCategory(matched?.category || data.model);
       resetEditorTransientState();
       setEditingSchematic(data);
+      // Д8: для існуючої схеми одразу показуємо попередження про різкість
+      // за реальними розмірами з API (image_width/image_height). Для
+      // картинок >=2000px банера немає. Якщо API розмір не віддав,
+      // підхопить onLoad полотна нижче (naturalWidth/naturalHeight).
+      setImageQualityHint(null);
+      if (data.image_width && data.image_width < 2000 && data.image_height) {
+        describeQuality(data.image_width, data.image_height);
+      }
       scrollMainToTop();
       setIsNew(false);
       setSelectedHotspotIdx(data.hotspots.length > 0 ? 0 : null);
@@ -3069,29 +3185,21 @@ export const SchematicManager: React.FC = () => {
     // варіант» + автозаповнення парт-номера) два виклики читали один і той самий
     // застарілий стан і другий перетирав перший — варіант «не додавався».
     //
-    // Точки з ОДНАКОВИМ номером — це одна позиція (та сама деталь у різних
-    // місцях схеми; сайт їх теж зливає в один рядок). Тому зміна полів деталі
-    // (номер, парт-номер, назва, товар, варіанти) в одній точці застосовується
-    // до ВСІХ її копій — інакше копії розходяться і доводиться видаляти
-    // точку й копіювати заново. Позиція (x/y), id і порядок не чіпаються.
-    const SYNCED_FIELDS: (keyof SchematicHotspot)[] = [
-      'number', 'part_number', 'name', 'product_id', 'product', 'variants', 'variants_json',
-    ];
+    // Регресія схеми 341 (2026-12-14): правка ОДНІЄЇ точки не повинна
+    // змінювати інші точки. Однаковий номер - не тотожність точки:
+    // вставлена копія навмисно зберігає той самий номер, і синхронізація
+    // за номером переносила парт-номер, назву та варіанти на сусідні
+    // точки («код переноситься сюди, наче я його вставив»). Тому зміну
+    // застосовуємо ТІЛЬКИ до точки за index. Точки-копії редагуються
+    // окремо, кожна зберігає свої номер, назву та варіанти.
     setEditingSchematic((prev) => {
       if (!prev) return prev;
       const updated = [...prev.hotspots];
       const target = updated[index];
       if (!target) return prev;
-      const oldNumber = target.number;
       const cloneValue = (v: any) =>
         field === 'variants' ? (v || []).map((item: any) => ({ ...item })) : v;
       updated[index] = { ...target, [field]: cloneValue(value) };
-      if (SYNCED_FIELDS.includes(field)) {
-        updated.forEach((h, i) => {
-          if (i === index || h.number !== oldNumber) return;
-          updated[i] = { ...h, [field]: cloneValue(value) };
-        });
-      }
       return { ...prev, hotspots: updated };
     });
   };
@@ -3140,14 +3248,32 @@ export const SchematicManager: React.FC = () => {
       return;
     }
     let cancelled = false;
-    api
-      .getSubcategoryForSubsystem({ model, section, subsystem })
-      .then((info) => {
-        if (!cancelled) setSchemeProductIds(info.product_ids || []);
-      })
-      .catch(() => {
+    // Бекенд порівнює підсистему з назвою вузла за точним текстом (без регістру):
+    // однина «...ПОРІГ» не збігається з каталожним «...ПОРОГИ» і кнопка «Вузол»
+    // лишається disabled. Якщо перший запит порожній - повторюємо з чергуванням
+    // закінчення ІГ/ИГИ в кінці назви (страховка від таких розбіжностей тексту).
+    (async () => {
+      try {
+        const first = await api.getSubcategoryForSubsystem({ model, section, subsystem });
+        if (cancelled) return;
+        let ids = first.product_ids || [];
+        if (ids.length === 0) {
+          const trimmed = subsystem.trim();
+          const variant = /ИГИ$/i.test(trimmed)
+            ? trimmed.replace(/ИГИ$/i, 'ІГ')
+            : /ІГ$/i.test(trimmed)
+              ? trimmed.replace(/ІГ$/i, 'ИГИ')
+              : null;
+          if (variant && variant !== trimmed) {
+            const second = await api.getSubcategoryForSubsystem({ model, section, subsystem: variant });
+            if (!cancelled) ids = second.product_ids || [];
+          }
+        }
+        if (!cancelled) setSchemeProductIds(ids);
+      } catch {
         if (!cancelled) setSchemeProductIds([]);
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -4503,33 +4629,11 @@ export const SchematicManager: React.FC = () => {
           </div>
         ) : (
           <>
-        {/* Власні схеми покоління vs базові Model 3/Y: адмінка не показує
-            злитий набір, доки власник сам не увімкне базові. */}
         {filterModel && !filterOrphans && (
-          <div className="bg-white px-4 py-3 rounded-xl border border-gray-200 flex flex-col sm:flex-row sm:items-center gap-3 font-manrope">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm text-gray-600">
-                Показано власні схеми покоління. Базові схеми Model 3/Y можна показати
-                перемикачем.
-              </p>
-              <p className="text-xs text-gray-400 mt-1">
-                {showBaseSchematics
-                  ? 'Поточний режим: базові + власні'
-                  : 'Поточний режим: лише власні'}
-                {filterGeneration ? ` · ${filterGeneration}` : ''}
-                {` · ${schematics.length} шт.`}
-              </p>
-            </div>
-            <label className="inline-flex items-center gap-2 select-none cursor-pointer shrink-0 min-h-[44px] rounded-lg border border-gray-200 bg-gray-50 px-3">
-              <input
-                type="checkbox"
-                checked={showBaseSchematics}
-                onChange={(e) => setShowBaseSchematics(e.target.checked)}
-                className="h-4 w-4 accent-red-600"
-              />
-              <span className="text-sm text-gray-700">Показати базові схеми</span>
-            </label>
-          </div>
+          <p className="text-xs text-gray-500 font-manrope">
+            {filterGeneration ? `${filterGeneration} · ` : ''}
+            {`${schematics.length} шт.`}
+          </p>
         )}
 
         {/* Підказка: порядок схем змінюється перетягуванням або стрілками */}
@@ -5375,6 +5479,12 @@ export const SchematicManager: React.FC = () => {
                       width: img.naturalWidth,
                       height: img.naturalHeight,
                     });
+                    // Д8: існуюча картинка <2000px - той самий amber-банер
+                    // якості, що й при новому завантаженні. Для >=2000px
+                    // нічого не робимо (завантаження лишає свій підпис).
+                    if (img.naturalWidth < 2000) {
+                      describeQuality(img.naturalWidth, img.naturalHeight);
+                    }
                   }
                 }}
                 style={{
@@ -5488,8 +5598,8 @@ export const SchematicManager: React.FC = () => {
                     <Link2 size={13} className="shrink-0 mt-0.5" />
                     <span>
                       Ця деталь стоїть ще в {copies} {copies === 1 ? 'місці' : 'місцях'} схеми
-                      під тим самим номером — зміни парт-номера, назви та варіантів
-                      застосуються до всіх копій автоматично.
+                      під тим самим номером. Зміни парт-номера, назви та варіантів
+                      застосовуються лише до цієї точки - копії редагуйте окремо.
                     </span>
                   </div>
                 ) : null;
@@ -5996,8 +6106,10 @@ export const SchematicManager: React.FC = () => {
                       }`}
                     >
                       {editingSchematic?.subsystem
-                        ? `Вузол «${editingSchematic.subsystem.slice(0, 22)}»`
-                        : 'Вузол схеми'}
+                        ? `Вузол «${editingSchematic.subsystem}» · ${
+                            formCategory || editingSchematic?.model || '—'
+                          } · ${pickerGenerationLabel}`
+                        : `Вузол схеми · ${formCategory || editingSchematic?.model || '—'} · ${pickerGenerationLabel}`}
                     </button>
                     <button
                       type="button"

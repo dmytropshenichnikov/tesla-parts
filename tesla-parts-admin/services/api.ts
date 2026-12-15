@@ -1280,11 +1280,6 @@ export const ApiService = {
     unassigned?: boolean;
     /** Ігнорувати модель і покоління — усі схеми, включно з неприв'язаними. */
     include_all?: boolean;
-    /**
-     * Адмінка: лише власні схеми обраного покоління (без домішування базових
-     * Model 3/Y). Типово бекенд віддає злитий набір — це для вітрини.
-     */
-    own_only?: boolean;
     /** Скасування застарілого запиту (гонка швидких кліків у списку схем). */
     signal?: AbortSignal;
   }): Promise<SchematicSummary[]> => {
@@ -1294,7 +1289,6 @@ export const ApiService = {
     if (params?.section) searchParams.append('section', params.section);
     if (params?.q) searchParams.append('q', params.q);
     if (params?.unassigned) searchParams.append('unassigned', 'true');
-    if (params?.own_only) searchParams.append('own_only', 'true');
     if (params?.include_all) searchParams.append('include_all', 'true');
     const queryString = searchParams.toString();
     const url = `${API_URL}/schematics${queryString ? `?${queryString}` : ''}`;
