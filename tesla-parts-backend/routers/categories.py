@@ -6,7 +6,7 @@ from sqlalchemy import func
 from pydantic import BaseModel
 import logging
 
-from database import engine, get_session
+from database import get_session
 from services.schematic_tree_sync import sync_schematic_tree_now
 from models import Category, Subcategory, Product, ProductSubcategoryLink, Schematic
 from schemas import (
@@ -29,10 +29,10 @@ from routers.schematics import (
 )
 
 
-def _sync_schematic_tree() -> None:
+def _sync_schematic_tree(session: Session) -> None:
     """Дерево схем - відображення каталогу: перебудова після кожної зміни."""
     try:
-        sync_schematic_tree_now(engine)
+        sync_schematic_tree_now(session.get_bind())
     except Exception:  # каталог уже збережено; меню схем оновить наступна зміна або рестарт
         logging.getLogger(__name__).exception("schematic tree sync failed")
 
@@ -50,7 +50,7 @@ async def _set_schematic_image(session: Session, obj, file: Optional[UploadFile]
         raise HTTPException(status_code=400, detail="Потрібен файл або clear=true")
     session.add(obj)
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     return {"id": obj.id, "schematic_image": obj.schematic_image}
 
 router = APIRouter(prefix="/categories", tags=["categories"])
@@ -247,7 +247,7 @@ def set_category_schematics_visibility(
     category.show_in_schematics = bool(payload.get("visible", True))
     session.add(category)
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     return {"id": category.id, "show_in_schematics": category.show_in_schematics}
 
 
@@ -271,7 +271,7 @@ def reorder_categories(
         session.add(category)
         updated += 1
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     return {"updated": updated}
 
 
@@ -290,7 +290,7 @@ def reorder_subcategories(
         session.add(subcategory)
         updated += 1
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     return {"updated": updated}
 
 
@@ -588,7 +588,7 @@ async def create_category(
     )
     session.add(db_category)
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     session.refresh(db_category)
     return _build_category_read_response(session, db_category) # Use helper for response
 
@@ -630,7 +630,7 @@ async def create_subcategory(
     )
     session.add(db_subcategory)
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     rate = get_exchange_rate(session)
     return _build_subcategory_response(session, db_subcategory.id, rate)
 
@@ -680,7 +680,7 @@ async def update_category(
         
     session.add(category)
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     session.refresh(category)
     return _build_category_read_response(session, category) # Use helper for response
 
@@ -734,7 +734,7 @@ async def update_subcategory(
         
     session.add(subcategory)
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     rate = get_exchange_rate(session)
     return _build_subcategory_response(session, subcategory.id, rate)
 
@@ -777,7 +777,7 @@ def move_subcategory(
         session, _collect_descendant_ids(session, subcategory.id)
     )
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     rate = get_exchange_rate(session)
     return _build_subcategory_response(session, subcategory.id, rate)
 
@@ -811,7 +811,7 @@ def copy_subcategory(
         transfer.target_parent_id,
     )
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     rate = get_exchange_rate(session)
     return _build_subcategory_response(session, new_subcategory.id, rate)
 
@@ -944,7 +944,7 @@ def delete_category(category_id: int, session: Session = Depends(get_session)):
             
     session.delete(category)
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     return {"ok": True}
 
 @router.delete("/subcategories/{subcategory_id}", dependencies=[Depends(get_current_admin)])
@@ -986,5 +986,5 @@ def delete_subcategory(subcategory_id: int, session: Session = Depends(get_sessi
         session.delete(t)
         
     session.commit()
-    _sync_schematic_tree()
+    _sync_schematic_tree(session)
     return {"ok": True}

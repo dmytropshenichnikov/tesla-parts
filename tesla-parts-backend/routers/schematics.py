@@ -8,7 +8,7 @@ from sqlalchemy import and_, or_, update, text, inspect as sa_inspect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
-from database import engine, get_session
+from database import get_session
 from models import Category, Schematic, SchematicHotspot, SchematicModel, SchematicNode, Product, ProductSubcategoryLink, Subcategory
 from schemas import (
     SchematicRead,
@@ -43,7 +43,7 @@ def _bind_to_catalog(session: Session, schematic: Schematic, node_id: Optional[i
     )
     session.add(schematic)
     session.commit()
-    sync_schematic_tree_now(engine)
+    sync_schematic_tree_now(session.get_bind())
     session.expire_all()
 
 PHOTO_PLACEMENTS = {"photo", "none", "left", "right", "top", "bottom"}
