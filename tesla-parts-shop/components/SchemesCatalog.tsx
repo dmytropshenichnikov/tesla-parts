@@ -150,6 +150,19 @@ const NodePhotoBox: React.FC<{
   );
 };
 
+/** Меню схем - лише гілки зі схемами: моделі й покоління без схем не показуємо. */
+const withSchematicsOnly = (options: SchematicModelOption[]): SchematicModelOption[] =>
+  options
+    .filter((o) => (o.schematics_count || 0) > 0)
+    .map((o) => {
+      const counts = new Map((o.generation_nodes || []).map((n) => [n.name, n.count]));
+      const generations = o.generations.filter((g) => (counts.get(g) ?? 1) > 0);
+      const generation = generations.includes(o.generation) ? o.generation : generations[0] ?? o.generation;
+      // Приховане покоління не відкривається і з посилання - тоді «усі покоління».
+      const generation_nodes = o.generation_nodes?.filter((n) => (n.count ?? 1) > 0);
+      return { ...o, generations, generation, generation_nodes };
+    });
+
 export const SchemesCatalog: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -328,7 +341,7 @@ export const SchemesCatalog: React.FC = () => {
   // і лише потім ми показуємо вузли та схеми.
   useEffect(() => {
     api.getSchematicModelOptions().then((options) => {
-      setModelOptions(options);
+      setModelOptions(withSchematicsOnly(options));
     });
   }, []);
 
