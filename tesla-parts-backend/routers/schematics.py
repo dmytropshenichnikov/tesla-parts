@@ -2097,6 +2097,7 @@ def get_schematic_model_options(session: Session = Depends(get_session)):
                     "year_start": _year_range_start(node.code) or _year_range_start(_generation_code_from_name(node.name)),
                     "year_end": _year_range_end(node.code) or _year_range_end(_generation_code_from_name(node.name)),
                     "count": cnt,
+                    "image": node.image,
                 })
             flat_count = len(_strict_generation_schematic_ids(session, name, FLAT_GENERATION_SENTINEL))
             options.append({
