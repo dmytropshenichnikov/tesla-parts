@@ -8,7 +8,7 @@ import logging
 
 from database import engine, get_session
 from services.schematic_tree_sync import sync_schematic_tree_now
-from models import Category, Subcategory, Product, ProductSubcategoryLink
+from models import Category, Subcategory, Product, ProductSubcategoryLink, Schematic
 from schemas import (
     CategoryRead,
     CategoryCreate,
@@ -35,6 +35,23 @@ def _sync_schematic_tree() -> None:
         sync_schematic_tree_now(engine)
     except Exception:  # каталог уже збережено; меню схем оновить наступна зміна або рестарт
         logging.getLogger(__name__).exception("schematic tree sync failed")
+
+
+async def _set_schematic_image(session: Session, obj, file: Optional[UploadFile], clear: bool, folder: str):
+    """Своє фото картки в меню «Схеми»; скинуте - береться фото каталогу."""
+    if clear:
+        obj.schematic_image = None
+    elif file is not None and file.filename:
+        url = await image_uploader.upload_image(file, folder=folder)
+        if not url:
+            raise HTTPException(status_code=400, detail="Не вдалося завантажити фото")
+        obj.schematic_image = url
+    else:
+        raise HTTPException(status_code=400, detail="Потрібен файл або clear=true")
+    session.add(obj)
+    session.commit()
+    _sync_schematic_tree()
+    return {"id": obj.id, "schematic_image": obj.schematic_image}
 
 router = APIRouter(prefix="/categories", tags=["categories"])
 
@@ -822,6 +839,63 @@ def _collect_descendant_ids(session: Session, subcategory_id: int) -> List[int]:
     for child in children:
         ids.extend(_collect_descendant_ids(session, child.id))
     return ids
+
+@router.post("/{category_id}/schematic-image", dependencies=[Depends(get_current_admin)])
+async def set_category_schematic_image(
+    category_id: int,
+    file: UploadFile = File(None),
+    clear: bool = Form(False),
+    session: Session = Depends(get_session),
+):
+    category = session.get(Category, category_id)
+    if not category:
+        raise HTTPException(status_code=404, detail="Category not found")
+    return await _set_schematic_image(session, category, file, clear, "tesla-parts/categories")
+
+
+@router.post("/subcategories/{subcategory_id}/schematic-image", dependencies=[Depends(get_current_admin)])
+async def set_subcategory_schematic_image(
+    subcategory_id: int,
+    file: UploadFile = File(None),
+    clear: bool = Form(False),
+    session: Session = Depends(get_session),
+):
+    subcategory = session.get(Subcategory, subcategory_id)
+    if not subcategory:
+        raise HTTPException(status_code=404, detail="Subcategory not found")
+    return await _set_schematic_image(session, subcategory, file, clear, "tesla-parts/subcategories")
+
+
+def _count_bound_schematics(session: Session, subcategory_ids: List[int]) -> int:
+    if not subcategory_ids:
+        return 0
+    return session.exec(
+        select(func.count()).select_from(Schematic).where(
+            Schematic.catalog_subcategory_id.in_(subcategory_ids)
+        )
+    ).one()
+
+
+@router.get("/{category_id}/schematics-count", dependencies=[Depends(get_current_admin)])
+def category_schematics_count(category_id: int, session: Session = Depends(get_session)):
+    """Скільки схем лишаться без прив'язки, якщо видалити категорію."""
+    ids = list(session.exec(select(Subcategory.id).where(Subcategory.category_id == category_id)).all())
+    on_model = session.exec(
+        select(func.count()).select_from(Schematic).where(
+            Schematic.schematic_model_id == category_id,
+            Schematic.catalog_subcategory_id.is_(None),
+        )
+    ).one()
+    return {"count": _count_bound_schematics(session, ids) + on_model}
+
+
+@router.get("/subcategories/{subcategory_id}/schematics-count", dependencies=[Depends(get_current_admin)])
+def subcategory_schematics_count(subcategory_id: int, session: Session = Depends(get_session)):
+    """Скільки схем лишаться без прив'язки, якщо видалити підкатегорію з гілкою."""
+    if not session.get(Subcategory, subcategory_id):
+        raise HTTPException(status_code=404, detail="Subcategory not found")
+    return {"count": _count_bound_schematics(session, _collect_descendant_ids(session, subcategory_id))}
+
 
 @router.delete("/{category_id}", dependencies=[Depends(get_current_admin)])
 def delete_category(category_id: int, session: Session = Depends(get_session)):
