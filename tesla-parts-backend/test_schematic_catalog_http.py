@@ -1,13 +1,12 @@
 """Схеми й каталог через HTTP - так, як ними працює адмінка.
 
-Дерево схем будується з каталогу: ручна правка дерева - 409, перенесення й
-перейменування в «Категоріях» схему не губить, видалення підкатегорії
-лишає схему «без прив'язки», звідти її прив'язують вручну.
-Локальна SQLite у пам'яті, без мережі й без Telegram.
+Ручна правка дерева - 409, переноси в «Категоріях» схему не гублять, видалення
+підкатегорії лишає схему «без прив'язки». SQLite у пам'яті із зовнішніми ключами
+(як у PostgreSQL), без мережі й без Telegram.
 """
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import event
 from sqlmodel import SQLModel, Session, create_engine
 from sqlmodel.pool import StaticPool
 
@@ -25,12 +24,8 @@ def client():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))
     SQLModel.metadata.create_all(engine)
-    with engine.begin() as conn:
-        # Таблиця як у scripts/migrate_epc_tree.py - у models.py її немає.
-        conn.execute(text(
-            "CREATE TABLE schematic_node_map (shop_subcategory_id INTEGER PRIMARY KEY, "
-            "schematic_node_id INTEGER NOT NULL, schematic_model_id INTEGER NOT NULL)"))
     with Session(engine) as s:
         s.add(Category(id=2, name="Model 3", sort_order=0))
         s.add_all([
@@ -40,6 +35,7 @@ def client():
             Subcategory(id=15, name="ПОРОГИ", category_id=2, parent_id=11),
             Subcategory(id=13, name="Highland", code="2024 - ...", category_id=2),
         ])
+        s.commit()
         s.add_all([
             Schematic(id=1, title="Бампер", model="?", generation="?", section="?",
                       subsystem="?", image_url="a.webp", catalog_subcategory_id=12),
@@ -138,3 +134,53 @@ def test_delete_subcategory_unbinds_then_manual_rebind(client):
     assert 2 not in _unassigned_ids(client)
     # Дві схеми в одній підкатегорії, обидві без точок.
     assert {1, 2} <= _ids_for_subcategory(client, 12)
+
+
+def _new_schematic(**binding):
+    return {"title": "Нова", "model": "?", "generation": "?", "section": "?", "subsystem": "?",
+            "image_url": "n.webp", "hotspots": [], **binding}
+
+
+def test_stale_admin_tab_cannot_rebind(client):
+    """Вкладка до оновлення шле старі id вузлів - бекенд не дає тихо перепривʼязати."""
+    res = client.put("/schematics/1", json={"subcategory_id": 15})
+    assert res.status_code == 409
+    assert _schematic(client, 1)["schematic_node_id"] == 12
+    res = client.post("/schematics", json=_new_schematic(subcategory_id=12))
+    assert res.status_code == 409
+    res = client.put("/schematics/1", json={"title": "Бампер новий"})
+    assert res.status_code == 200                      # без зміни привʼязки - можна
+
+
+def test_create_schematic_and_coverage(client):
+    res = client.post("/schematics", json=_new_schematic(subcategory_id=13, tree_from_catalog=True))
+    assert res.status_code == 200, res.text
+    created = res.json()
+    assert created["schematic_node_id"] == 13 and created["generation"].startswith("Highland")
+    assert 13 in client.get("/schematics/catalog-coverage").json()["subcategory_ids"]
+    assert 15 in client.get("/schematics/catalog-coverage").json()["subcategory_ids"]
+    assert 10 in client.get("/schematics/catalog-coverage").json()["subcategory_ids"]  # предок
+
+
+def test_schematic_on_model_level_stays_on_model(client):
+    res = client.post("/schematics", json=_new_schematic(schematic_model_id=2, tree_from_catalog=True))
+    assert res.status_code == 200, res.text
+    sid = res.json()["id"]
+    saved = _schematic(client, sid)
+    assert saved["schematic_model_id"] == 2 and saved["schematic_node_id"] is None
+    assert sid not in _unassigned_ids(client)
+    # Перебудова після правки каталогу привʼязку до моделі не стирає.
+    client.post("/categories/subcategories/reorder", json=[{"id": 12, "sort_order": 3}])
+    assert _schematic(client, sid)["schematic_model_id"] == 2
+
+    # Перейменування моделі в «Категоріях» - схема на тій самій моделі.
+    res = client.put("/categories/2", data={"name": "Tesla Model 3"})
+    assert res.status_code == 200, res.text
+    renamed = _schematic(client, sid)
+    assert renamed["schematic_model_id"] == 2 and renamed["model"] == "Tesla Model 3"
+    assert sid not in _unassigned_ids(client)
+
+    # Перед видаленням моделі лічильник рахує і схему на самій моделі.
+    assert client.get("/categories/2/schematics-count").json() == {"count": 3}
+    assert client.delete("/categories/2").status_code == 200
+    assert {1, 2, sid} <= _unassigned_ids(client)
