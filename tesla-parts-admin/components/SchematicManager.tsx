@@ -4515,6 +4515,7 @@ export const SchematicManager: React.FC = () => {
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 pr-4">
+                    {!TREE_FROM_CATALOG && (
                     <div className="flex flex-col items-center mr-2">
                       <button
                         type="button"
@@ -4537,6 +4538,7 @@ export const SchematicManager: React.FC = () => {
                         <ArrowDown size={14} />
                       </button>
                     </div>
+                    )}
                     {!TREE_FROM_CATALOG && (
                     <button
                       type="button"
@@ -5269,7 +5271,7 @@ export const SchematicManager: React.FC = () => {
                   {option.section}
                 </option>
               ))}
-              <option value={CUSTOM_OPTION}>Інший розділ (вписати вручну)</option>
+              {!TREE_FROM_CATALOG && <option value={CUSTOM_OPTION}>Інший розділ (вписати вручну)</option>}
             </select>
           ) : (
             <div className="flex gap-2">
@@ -5322,7 +5324,7 @@ export const SchematicManager: React.FC = () => {
                   {name}
                 </option>
               ))}
-              <option value={CUSTOM_OPTION}>Інша підсистема (вписати вручну)</option>
+              {!TREE_FROM_CATALOG && <option value={CUSTOM_OPTION}>Інша підсистема (вписати вручну)</option>}
             </select>
           ) : (
             <div className="flex gap-2">
