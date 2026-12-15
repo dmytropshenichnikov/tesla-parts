@@ -1374,6 +1374,24 @@ def _sync_schematic_placements(session, subcategory_ids) -> int:
     return 0
 
 
+@router.get("/catalog-coverage")
+def get_schematic_catalog_coverage(session: Session = Depends(get_session)):
+    """Id підкатегорій каталогу, у гілці яких є хоча б одна схема (за id прив'язки).
+
+    Для значка «Є схема» на картках підкатегорій магазину.
+    """
+    parent = {s.id: s.parent_id for s in session.exec(select(Subcategory)).all()}
+    covered: set = set()
+    for sid in session.exec(
+        select(Schematic.catalog_subcategory_id).where(Schematic.catalog_subcategory_id.is_not(None))
+    ).all():
+        current = sid[0] if isinstance(sid, tuple) else sid
+        while current is not None and current not in covered:
+            covered.add(current)
+            current = parent.get(current)
+    return {"subcategory_ids": sorted(covered)}
+
+
 @router.get("/for-subcategory/{subcategory_id}")
 def get_schematics_for_subcategory(
     subcategory_id: int,
