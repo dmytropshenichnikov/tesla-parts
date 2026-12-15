@@ -3,6 +3,8 @@ export interface Subcategory {
   name: string;
   code?: string;
   image?: string;
+  /** Своє фото картки в меню «Схеми»; порожньо - фото каталогу */
+  schematic_image?: string | null;
   /** Розміщення фото вузла: photo/none/left/right/top/bottom; відсутність - left. */
   photo_placement?: string | null;
   category_id: number;
@@ -16,6 +18,8 @@ export interface Category {
   id: number;
   name: string;
   image?: string;
+  /** Своє фото картки в меню «Схеми»; порожньо - фото каталогу */
+  schematic_image?: string | null;
   sort_order?: number;
   /** Чи показувати категорію в «Схемах запчастин (EPC)» */
   show_in_schematics?: boolean;

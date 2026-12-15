@@ -812,6 +812,46 @@ export const ApiService = {
     return res.ok;
   },
 
+  /** Скільки схем лишаться без прив'язки після видалення; null - не вдалося перевірити. */
+  getSchematicsCount: async (kind: 'category' | 'subcategory', id: number): Promise<number | null> => {
+    const path = kind === 'category' ? `categories/${id}` : `categories/subcategories/${id}`;
+    try {
+      const res = await _authenticatedFetch(`${API_URL}/${path}/schematics-count`, {
+        headers: getHeaders(),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return Number(data.count) || 0;
+    } catch {
+      return null;
+    }
+  },
+
+  /** Своє фото картки в меню «Схеми». file=null - скинути на фото каталогу. */
+  setSchematicImage: async (
+    kind: 'category' | 'subcategory',
+    id: number,
+    file: File | null
+  ): Promise<{ id: number; schematic_image: string | null }> => {
+    const path = kind === 'category' ? `categories/${id}` : `categories/subcategories/${id}`;
+    const formData = new FormData();
+    if (file) {
+      formData.append('file', await trimImageFile(file));
+    } else {
+      formData.append('clear', 'true');
+    }
+    const res = await _authenticatedFetch(`${API_URL}/${path}/schematic-image`, {
+      method: 'POST',
+      headers: getHeaders(true),
+      body: formData,
+    });
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({}));
+      throw new Error(errorData.detail || 'Не вдалося зберегти фото для схем');
+    }
+    return res.json();
+  },
+
   deleteSubcategory: async (id: number): Promise<boolean> => {
     const res = await _authenticatedFetch(
       `${API_URL}/categories/subcategories/${id}`,

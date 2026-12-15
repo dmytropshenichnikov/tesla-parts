@@ -65,6 +65,73 @@ interface SubcategoryItemProps {
   onReorderSubcategories?: (ordered: Subcategory[]) => Promise<void>;
 }
 
+/** Попередження перед видаленням: схеми не видаляються, а стають «без прив'язки». */
+const schematicsDeleteNote = (count: number | null): string =>
+  count === null
+    ? `\n\nНе вдалося перевірити, скільки схем у цій гілці. Схеми не видаляться: залишаться в розділі «Схеми» у списку без прив'язки.`
+    : count > 0
+      ? `\n\nСхем у цій гілці: ${count}. Вони не видаляться: залишаться в розділі «Схеми» у списку без прив'язки, звідти їх можна прив'язати до іншої підкатегорії.`
+      : '';
+
+/**
+ * Своє фото картки в меню «Схеми». Без нього в схемах показується фото
+ * каталогу; фото каталогу при цьому не змінюється.
+ */
+const SchematicPhotoControl: React.FC<{
+  kind: 'category' | 'subcategory';
+  id: number;
+  value?: string | null;
+}> = ({ kind, id, value }) => {
+  const [current, setCurrent] = useState<string | null>(value || null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setCurrent(value || null), [value]);
+  const save = async (file: File | null) => {
+    setBusy(true);
+    try {
+      const res = await ApiService.setSchematicImage(kind, id, file);
+      setCurrent(res.schematic_image || null);
+    } catch (e: any) {
+      alert(e.message || 'Не вдалося зберегти фото для схем');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-gray-500" data-testid={`schematic-photo-${kind}-${id}`} onClick={(e) => e.stopPropagation()}>
+      {current && (
+        <img src={current} alt="" title="Фото для схем" className="h-6 w-auto max-w-[3rem] rounded object-contain bg-white border border-gray-200" />
+      )}
+      <label
+        className={`px-1.5 py-0.5 rounded border border-gray-200 hover:bg-gray-50 ${busy ? 'opacity-40 pointer-events-none' : 'cursor-pointer'}`}
+        title="Своє фото картки в меню «Схеми». У каталозі фото не змінюється"
+      >
+        <input
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void save(file);
+          }}
+        />
+        {current ? 'Змінити фото для схем' : 'Фото для схем'}
+      </label>
+      {current && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void save(null)}
+          title="Повернути фото каталогу"
+          className="px-1.5 py-0.5 rounded hover:bg-gray-100 disabled:opacity-40"
+        >
+          ×
+        </button>
+      )}
+    </span>
+  );
+};
+
 const collectDescendantIds = (sub: Subcategory): number[] => {
   if (!sub.subcategories || sub.subcategories.length === 0) return [];
   const ids: number[] = [];
@@ -458,6 +525,7 @@ const SubcategoryItem: React.FC<SubcategoryItemProps> = ({
               <span className="text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded">
                 {productCount} товарів
               </span>
+              <SchematicPhotoControl kind="subcategory" id={subcategory.id} value={subcategory.schematic_image} />
             </>
           )}
         </div>
@@ -982,9 +1050,10 @@ const CategoryList: React.FC = () => {
 
   const handleDeleteCategory = async (id: number) => {
     const target = categories.find((cat) => cat.id === id);
+    const schematicsNote = schematicsDeleteNote(await ApiService.getSchematicsCount('category', id));
     if (
       !window.confirm(
-        `Видалити категорію «${target?.name ?? id}» разом із підкатегоріями?`
+        `Видалити категорію «${target?.name ?? id}» разом із підкатегоріями?${schematicsNote}`
       )
     )
       return;
@@ -1205,9 +1274,10 @@ const CategoryList: React.FC = () => {
     const targetName = categories
       .map((cat) => findName(cat.subcategories))
       .find(Boolean);
+    const schematicsNote = schematicsDeleteNote(await ApiService.getSchematicsCount('subcategory', id));
     if (
       !window.confirm(
-        `Видалити підкатегорію «${targetName ?? id}» разом із вкладеними підкатегоріями?`
+        `Видалити підкатегорію «${targetName ?? id}» разом із вкладеними підкатегоріями?${schematicsNote}`
       )
     )
       return;
@@ -1603,6 +1673,7 @@ const CategoryList: React.FC = () => {
                   <span className="text-xs text-gray-500 bg-gray-200 px-2 py-1 rounded-full">
                     ({getCategoryProductCount(category)} товарів всього)
                   </span>
+                  <SchematicPhotoControl kind="category" id={category.id} value={category.schematic_image} />
                 </div>
               )}
 
