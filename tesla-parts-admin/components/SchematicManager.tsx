@@ -5415,6 +5415,27 @@ export const SchematicManager: React.FC = () => {
               className="hidden"
             />
           </label>
+          {(() => {
+            // Стартова картинка схеми без зображення - фото обраної підкатегорії
+            // (фото для схем, інакше фото каталогу); далі можна замінити.
+            const node =
+              formSubcategoryId != null && formSubcategoryId > 0
+                ? schematicTreeModels.flatMap((m) => m.nodes || []).find((n) => n.id === formSubcategoryId)
+                : null;
+            if (!node?.image || editingSchematic?.image_url) return null;
+            return (
+              <button
+                type="button"
+                data-testid="schematic-take-category-photo"
+                onClick={() =>
+                  setEditingSchematic((prev) => (prev ? { ...prev, image_url: node.image as string } : prev))
+                }
+                className="mt-1.5 w-full px-3 py-1.5 rounded-lg text-xs font-bold font-montserrat border border-gray-200 text-gray-700 hover:bg-gray-50"
+              >
+                Взяти фото категорії
+              </button>
+            );
+          })()}
           <p className="mt-1.5 text-[11px] text-gray-400 font-manrope leading-snug">
             Для різкого наближення на сайті — картинка від <strong>2000 px</strong> по ширині
             (оптимально 2800–3000 px).
