@@ -1379,12 +1379,9 @@ def get_schematics_for_subcategory(
     subcategory_id: int,
     session: Session = Depends(get_session)
 ):
-    """Схеми за ТОВАРАМИ магазинної підкатегорії (товарна зв'язка, не деревна).
-
-    Дерева незалежні: магазинний вузол задає лише набір товарів свого
-    піддерева. Схеми повертаємо тільки ті, чиї хотспоти посилаються на ці
-    товари (product_id або variants). Одноіменні вузли двох дерев одна
-    одної не тягнуть.
+    """Схеми магазинної підкатегорії: прив'язані до її гілки за id каталогу
+    (catalog_subcategory_id) і ті, чиї хотспоти посилаються на товари гілки
+    (product_id або variants).
     """
     subcategory = session.get(Subcategory, subcategory_id)
     if not subcategory:
@@ -1455,7 +1452,15 @@ def get_schematics_for_subcategory(
     ).all():
         product_ids.add(_scalar(row))
 
-    if not product_ids:
+    # Схеми, прив'язані до цієї підкатегорії або її гілки за id каталогу, -
+    # навіть без товарів у точках (нова схема, точки ще не розставлені).
+    bound_ids = {
+        _scalar(row) for row in session.exec(
+            select(Schematic.id).where(Schematic.catalog_subcategory_id.in_(subtree_ids))
+        ).all()
+    }
+
+    if not product_ids and not bound_ids:
         return {
             "subcategory": {"id": subcategory.id, "name": subcategory.name},
             "section": section_label,
@@ -1463,7 +1468,7 @@ def get_schematics_for_subcategory(
             "schematics": [],
         }
 
-    candidate_ids: set = set()
+    candidate_ids: set = set(bound_ids)
     for row in session.exec(
         select(SchematicHotspot.schematic_id).where(
             SchematicHotspot.product_id.in_(list(product_ids))
