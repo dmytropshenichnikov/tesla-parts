@@ -167,6 +167,8 @@ export interface SchematicModelOption {
     subcategory_id?: number | null;
     year_start?: number | null;
     count: number;
+    /** Фото покоління для меню схем (фото для схем або фото підкатегорії каталогу) */
+    image?: string | null;
   }[];
   /** Схеми плоских розділів кореня моделі (не всередині жодного покоління) */
   flat_count?: number;

@@ -679,13 +679,14 @@ export const SchemesCatalog: React.FC = () => {
 
   // Номери кроків рахуємо динамічно: якщо кроку покоління немає,
   // наступні зсуваються, щоб нумерація була послідовною.
+  const generationNode = (gen: string) =>
+    activeModelObj?.generation_nodes?.find(
+      (item) => item.name === gen || generationKeysMatch(item.name, gen) || generationKeysMatch(item.label, gen),
+    );
   const generationLabel = (gen: string) => {
     if (gen === FLAT_GENERATION) return 'Без покоління';
     if (!gen || gen === ALL_GENERATIONS) return gen;
-    const node = activeModelObj?.generation_nodes?.find(
-      (item) => item.name === gen || generationKeysMatch(item.name, gen) || generationKeysMatch(item.label, gen),
-    );
-    return node?.label || (gen === "Стандартна" ? "Classic" : gen);
+    return generationNode(gen)?.label || (gen === "Стандартна" ? "Classic" : gen);
   };
   const sectionStepNumber = availableGenerations.length > 0 ? 3 : 2;
   const subsystemStepNumber = sectionStepNumber + 1;
@@ -1016,9 +1017,13 @@ export const SchemesCatalog: React.FC = () => {
           <div className="text-sm font-semibold text-gray-500 font-manrope mb-3">
             2. Оберіть покоління
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {availableGenerations.map((gen) => {
               const isSelected = selectedGen === gen;
+              const genNode = generationNode(gen);
+              // «Без покоління» - фото моделі; покоління без фото - заглушка.
+              const photo = gen === FLAT_GENERATION ? activeModelObj?.image : genNode?.image;
+              const count = gen === FLAT_GENERATION ? activeModelObj?.flat_count : genNode?.count;
               return (
                 <button
                   key={gen}
@@ -1031,13 +1036,52 @@ export const SchemesCatalog: React.FC = () => {
                       ? goToStep({ generation: null, section: null, subsystem: null, all: null })
                       : goToStep({ generation: gen, section: null, subsystem: null, all: null })
                   }
-                  className={`min-h-[44px] py-2.5 px-5 rounded-full text-sm font-manrope font-semibold transition-all cursor-pointer border ${
-                    isSelected
-                      ? 'border-tesla-red bg-tesla-red text-white shadow-xs'
-                      : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                  className={`group relative h-32 sm:h-36 md:h-40 rounded-xl md:rounded-2xl overflow-hidden cursor-pointer shadow-md hover:shadow-xl transition-shadow duration-300 ease-out active:scale-[0.98] text-left border border-black/5 ${
+                    isSelected ? 'ring-4 ring-tesla-red' : ''
                   }`}
+                  style={{ WebkitTapHighlightColor: 'transparent' }}
                 >
-                  {generationLabel(gen)}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-black/10 group-hover:via-black/30 transition-all duration-300 z-10" />
+                  {photo ? (
+                    <img
+                      src={mediaUrl(photo)}
+                      srcSet={
+                        /\.webp$/i.test(photo)
+                          ? `${mediaUrl(photo).replace(/\.webp$/i, '-480.webp')} 480w, ` +
+                            `${mediaUrl(photo).replace(/\.webp$/i, '-720.webp')} 720w, ` +
+                            `${mediaUrl(photo)} 900w`
+                          : undefined
+                      }
+                      sizes="(min-width: 1024px) 25vw, 50vw"
+                      alt={generationLabel(gen)}
+                      width={400}
+                      height={300}
+                      loading="lazy"
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="absolute inset-0 bg-gradient-to-br from-gray-900 via-gray-800 to-gray-700 flex items-center justify-center">
+                      <Car size={48} className="text-white/15" />
+                    </div>
+                  )}
+
+                  {(count || 0) > 0 && (
+                    <div className="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/95 text-[11px] font-montserrat font-bold text-gray-900 shadow-sm">
+                      <Layers size={11} className="text-tesla-red" />
+                      <span>{`${count} ${pluralSchemes(count || 0)}`}</span>
+                    </div>
+                  )}
+                  {isSelected && (
+                    <div className="absolute top-2.5 left-2.5 z-20 w-6 h-6 rounded-full bg-tesla-red text-white flex items-center justify-center shadow-sm">
+                      <Check size={14} />
+                    </div>
+                  )}
+
+                  <div className="absolute bottom-0 left-0 p-3 sm:p-4 z-20 text-white w-full">
+                    <h3 className="text-sm sm:text-base md:text-lg font-bold leading-tight">
+                      {generationLabel(gen)}
+                    </h3>
+                  </div>
                 </button>
               );
             })}
