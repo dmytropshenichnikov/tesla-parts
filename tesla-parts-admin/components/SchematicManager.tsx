@@ -783,6 +783,35 @@ export const SchematicManager: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogProducts, schematicGenerationNode, subcategoryIndex]);
 
+  // Область «Вузол»: товари підкатегорії каталогу, до якої прив'язана схема
+  // (разом із вкладеними). Порожня або без прив'язки - товари точок схем
+  // цієї підсистеми, як раніше.
+  const nodeProductIds = useMemo(() => {
+    const bindingId = formSubcategoryId != null && formSubcategoryId > 0 ? formSubcategoryId : null;
+    if (bindingId != null) {
+      const insideBinding = (id: number) => {
+        let current: number | null = id;
+        let guard = 0;
+        while (current != null && guard < 20) {
+          if (current === bindingId) return true;
+          current = subcategoryIndex.get(current)?.parentId ?? null;
+          guard += 1;
+        }
+        return false;
+      };
+      const ids = catalogProducts
+        .filter((product) =>
+          [
+            ...(product.subcategory_ids || []),
+            ...(product.subcategory_id ? [product.subcategory_id] : []),
+          ].some(insideBinding)
+        )
+        .map((product) => product.id);
+      if (ids.length > 0) return ids;
+    }
+    return schemeProductIds;
+  }, [formSubcategoryId, catalogProducts, subcategoryIndex, schemeProductIds]);
+
   /**
    * Підпис покоління для мітки над пікером: сама назва, коли фільтр працює,
    * або чесне пояснення, чому пікер звужено лише за моделлю.
@@ -2534,8 +2563,8 @@ export const SchematicManager: React.FC = () => {
       }
 
       // Область пошуку: товари точок схем цієї підсистеми, уся модель або все
-      if (pickerScope === 'node' && schemeProductIds.length > 0) {
-        if (!schemeProductIds.includes(product.id)) return false;
+      if (pickerScope === 'node' && nodeProductIds.length > 0) {
+        if (!nodeProductIds.includes(product.id)) return false;
       } else if (pickerScope !== 'all' && filterBySchematicModel) {
         // Каталог — джерело істини. Вільний текст лишаємо запасним варіантом
         // лише для товарів, які ще не розкладені по підкатегоріях.
@@ -2572,7 +2601,7 @@ export const SchematicManager: React.FC = () => {
     editingSchematic?.model,
     formCategory,
     pickerScope,
-    schemeProductIds,
+    nodeProductIds,
     onlyInStock,
     schematicGenerationNode,
     generationBranchProducts,
@@ -6195,15 +6224,15 @@ export const SchematicManager: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-1.5 px-1">
                     <button
                       type="button"
-                      disabled={schemeProductIds.length === 0}
+                      disabled={nodeProductIds.length === 0}
                       onClick={() => setPickerScope('node')}
                       title={
-                        schemeProductIds.length > 0
-                          ? 'Товари точок схем цієї підсистеми'
+                        nodeProductIds.length > 0
+                          ? 'Товари цієї підкатегорії каталогу'
                           : 'Спершу оберіть розділ і підсистему схеми'
                       }
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-montserrat font-bold transition-colors ${
-                        pickerScope === 'node' && schemeProductIds.length > 0
+                        pickerScope === 'node' && nodeProductIds.length > 0
                           ? 'bg-tesla-red text-white'
                           : 'bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40'
                       }`}
