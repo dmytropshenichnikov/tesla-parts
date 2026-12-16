@@ -156,11 +156,13 @@ const withSchematicsOnly = (options: SchematicModelOption[]): SchematicModelOpti
   options
     .filter((o) => (o.schematics_count || 0) > 0)
     .map((o) => {
-      const counts = new Map((o.generation_nodes || []).map((n) => [n.name, n.count]));
-      const generations = o.generations.filter((g) => (counts.get(g) ?? 1) > 0);
-      const generation = generations.includes(o.generation) ? o.generation : generations[0] ?? o.generation;
       // Приховане покоління не відкривається і з посилання - тоді «усі покоління».
       const generation_nodes = o.generation_nodes?.filter((n) => (n.count ?? 1) > 0);
+      // Покоління з вузлами - за вузлами (однойменні з різними роками не зливаються).
+      const generations = o.generation_nodes?.length
+        ? (generation_nodes || []).map((n) => n.name)
+        : o.generations;
+      const generation = generations.includes(o.generation) ? o.generation : generations[0] ?? o.generation;
       return { ...o, generations, generation, generation_nodes };
     });
 
@@ -175,6 +177,18 @@ export const SchemesCatalog: React.FC = () => {
    */
   const goToStep = (patch: Record<string, string | null>, replace = false) => {
     const next = new URLSearchParams(window.location.search);
+    // Id вузла ходить парою з назвою кроку: крок змінили чи скинули без id -
+    // id теж скидаємо, щоб старий вузол не тягнувся в новий вибір.
+    const stepIds: Record<string, string> = {
+      generation: 'gen_id',
+      section: 'section_id',
+      subsystem: 'subsystem_id',
+    };
+    const withIds: Record<string, string | null> = { ...patch };
+    Object.entries(stepIds).forEach(([step, idKey]) => {
+      if (('model' in patch || step in patch) && !(idKey in patch)) withIds[idKey] = null;
+    });
+    patch = withIds;
     Object.entries(patch).forEach(([key, value]) => {
       if (!value) next.delete(key);
       else next.set(key, value);
@@ -234,6 +248,11 @@ export const SchemesCatalog: React.FC = () => {
   const [generationLevelSchematics, setGenerationLevelSchematics] = useState<SchematicLevelItem[]>([]);
   const [selectedSection, setSelectedSection] = useState<string>('');
   const [selectedSubsystem, setSelectedSubsystem] = useState<string>('');
+  // Id вузлів, обраних у меню: однакові назви в різних гілках каталогу
+  // (два «Classic» після перенесення покоління) не зливаються.
+  const [selectedGenId, setSelectedGenId] = useState<number | null>(null);
+  const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
+  const [selectedSubsystemId, setSelectedSubsystemId] = useState<number | null>(null);
   const [showAllSchematics, setShowAllSchematics] = useState(false);
   // Вузли розділу, у яких для обраного покоління є ВЛАСНА схема. Решта вузлів
   // веде на базову схему («Стандартна») - у списку підсистем це видно бейджем.
@@ -252,6 +271,7 @@ export const SchemesCatalog: React.FC = () => {
   const selectionKey = [
     selectedModel, selectedGen, selectedSection,
     selectedSubsystem, showAllSchematics ? 'all' : '', activeSearch,
+    selectedGenId ?? '', selectedSectionId ?? '', selectedSubsystemId ?? '',
   ].join('|');
   useEffect(() => {
     selectionKeyRef.current = selectionKey;
@@ -275,6 +295,18 @@ export const SchemesCatalog: React.FC = () => {
   // Поки рік/покоління не обрано - розділи не показуємо: інакше список змішаний
   // (Classic + Highland разом), і людина знову бачить «схеми не ті».
   const needsGeneration = availableGenerations.length > 0 && selectedGen === ALL_GENERATIONS;
+  // Картки поколінь - за вузлами (id): два «Classic» з різними роками - дві картки.
+  type GenerationNode = NonNullable<SchematicModelOption['generation_nodes']>[number];
+  const generationNodes: GenerationNode[] = activeModelObj?.generation_nodes || [];
+  const generationChoices: { key: string; name: string; node?: GenerationNode }[] =
+    availableGenerations.length === 0
+      ? []
+      : generationNodes.length > 0 && generationNodes.every((node) => node.node_id)
+        ? [
+            ...generationNodes.map((node) => ({ key: `n${node.node_id}`, name: node.name, node })),
+            ...(hasFlatSections ? [{ key: FLAT_GENERATION, name: FLAT_GENERATION }] : []),
+          ]
+        : availableGenerations.map((gen) => ({ key: gen, name: gen }));
 
   // Garage state
   const [isGarageOpen, setIsGarageOpen] = useState(false);
@@ -293,7 +325,12 @@ export const SchemesCatalog: React.FC = () => {
     </button>
   );
 
-  const activeSection = sections.find((s) => s.section === selectedSection) || null;
+  const activeSection =
+    (selectedSectionId
+      ? sections.find((s) => s.node_id === selectedSectionId)
+      : undefined) ||
+    (selectedSection ? sections.find((s) => s.section === selectedSection) : undefined) ||
+    null;
   const activeSectionSubsystems = activeSection ? activeSection.subsystems : [];  // Бекенд кладе схеми БЕЗ підсистеми в кошик «Інше» - це не справжній крок
   // вибору. Якщо в розділі немає ЖОДНОЇ реальної підсистеми, крок пропускаємо
   // і показуємо схеми одразу (інакше був тупиковий екран «Оберіть підсистему: ІНШЕ»).
@@ -311,9 +348,11 @@ export const SchemesCatalog: React.FC = () => {
   useEffect(() => {
     if (!selectedSection || !selectedSubsystem || selectedSubsystem === ALL_SUBSYSTEMS) return;
     if (sectionsLoading || sections.length === 0) return;
-    const group = sections.find((item) => item.section === selectedSection);
+    const group = activeSection;
     if (!group) return;
-    const known = group.subsystems.some((item) => item.subsystem === selectedSubsystem);
+    const known = group.subsystems.some((item) =>
+      selectedSubsystemId ? item.node_id === selectedSubsystemId : item.subsystem === selectedSubsystem
+    );
     if (!known) {
       goToStep({ subsystem: null }, true);
     }
@@ -351,6 +390,11 @@ export const SchemesCatalog: React.FC = () => {
     const vinParam = searchParams.get('vin');
     const modelParam = searchParams.get('model');
     const genParam = searchParams.get('generation');
+    const idParam = (key: string): number | null => {
+      const value = Number(searchParams.get(key));
+      return Number.isFinite(value) && value > 0 ? value : null;
+    };
+    const genIdParam = idParam('gen_id');
 
     if (modelParam || genParam) {
       const option = resolveOption(modelOptions, modelParam || genParam, genParam);
@@ -373,12 +417,18 @@ export const SchemesCatalog: React.FC = () => {
                 generationKeysMatch(node.label, genParam)
             )
           : undefined;
+        // Id вузла з посилання - точний вибір серед однойменних поколінь.
+        const idGen = genIdParam
+          ? option.generation_nodes?.find((node) => node.node_id === genIdParam)
+          : undefined;
+        setSelectedGenId(idGen?.node_id ?? nodeGen?.node_id ?? null);
         const shortKey = genParam ? catalogGenerationKey(genParam, option.category) : '';
         const keyGen = shortKey
           ? option.generations.find((g) => generationKeysMatch(g, shortKey))
           : undefined;
         setSelectedGen(
-          exactGen ||
+          idGen?.name ||
+            exactGen ||
             nodeGen?.name ||
             keyGen ||
             (genParam === FLAT_GENERATION && (option.flat_count || 0) > 0
@@ -391,6 +441,8 @@ export const SchemesCatalog: React.FC = () => {
     // Кроки шляху теж читаємо з URL - «Назад» працює покроково
     setSelectedSection(searchParams.get('section') || '');
     setSelectedSubsystem(searchParams.get('subsystem') || '');
+    setSelectedSectionId(idParam('section_id'));
+    setSelectedSubsystemId(idParam('subsystem_id'));
     setShowAllSchematics(searchParams.get('all') === '1');
     // Рядок пошуку теж живе в URL: посиланням на знайдену схему можна
     // поділитись, а «Назад» повертає до результатів пошуку.
@@ -400,6 +452,7 @@ export const SchemesCatalog: React.FC = () => {
     if (!modelParam && !genParam) {
       setSelectedModel('');
       setSelectedGen(ALL_GENERATIONS);
+      setSelectedGenId(null);
     }
 
     if (vinParam && vinParam.length === 17) {
@@ -409,8 +462,11 @@ export const SchemesCatalog: React.FC = () => {
           if (option) {
             setSelectedModel(option.category);
             setSelectedGen(ALL_GENERATIONS);
+            setSelectedGenId(null);
             setSelectedSection('');
             setSelectedSubsystem('');
+            setSelectedSectionId(null);
+            setSelectedSubsystemId(null);
           }
           const newCar: SavedCar = {
             id: `car_${Date.now()}`,
@@ -471,6 +527,10 @@ export const SchemesCatalog: React.FC = () => {
         // Покоління показує лише власні схеми; база - на Classic.
         own_only:
           !!selectedGen && selectedGen !== ALL_GENERATIONS && !isBaseGeneration(selectedGen),
+        generation_node_id:
+          selectedGen && selectedGen !== ALL_GENERATIONS && selectedGen !== FLAT_GENERATION
+            ? selectedGenId
+            : null,
       })
       .then((data) => {
         if (!cancelled) {
@@ -485,7 +545,7 @@ export const SchemesCatalog: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedModel, selectedGen]);
+  }, [selectedModel, selectedGen, selectedGenId]);
 
   // Які вузли мають власну схему обраного покоління (Highland, Juniper).
   // Без цього людина бачила «Highland» в іконці й базову схему за кліком -
@@ -502,7 +562,11 @@ export const SchemesCatalog: React.FC = () => {
     }
     let cancelled = false;
     api
-      .getSchematics({ model: selectedModel, generation: selectedGen })
+      .getSchematics({
+        model: selectedModel,
+        generation: selectedGen,
+        node_id: selectedGen !== FLAT_GENERATION ? selectedGenId : null,
+      })
       .then((list) => {
         if (cancelled) return;
         setOwnGenSubsystems(
@@ -517,7 +581,7 @@ export const SchemesCatalog: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedModel, selectedGen]);
+  }, [selectedModel, selectedGen, selectedGenId]);
 
   // На кроці «підсистема» підтягуємо деталі саме цього вузла з каталогу
   useEffect(() => {
@@ -539,6 +603,10 @@ export const SchemesCatalog: React.FC = () => {
         subsystem: selectedSubsystem,
         generation,
         section: selectedSection || undefined,
+        node_id:
+          selectedSubsystemId ||
+          activeSection?.subsystems.find((item) => item.subsystem === selectedSubsystem)?.node_id ||
+          null,
       });
       if (cancelled) return;
       // Товарна зв'язка: товари показують точки схем цієї підсистеми,
@@ -569,7 +637,7 @@ export const SchemesCatalog: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedModel, selectedSubsystem, selectedGen, selectedSection]);
+  }, [selectedModel, selectedSubsystem, selectedGen, selectedSection, selectedSubsystemId, activeSection]);
 
   // Вантажимо схеми, коли обрано авто. Виняток - пошук за парт-номером:
   // він має працювати й без вибору моделі (шукаємо по всьому каталогу схем).
@@ -584,7 +652,7 @@ export const SchemesCatalog: React.FC = () => {
     // canShowSchemes у залежностях: на reload дерево розділів під'їжджає
     // ПІСЛЯ відновлення шляху з URL, і без цього fetch не перезапускався  - 
     // список схем вічно висів на «Завантаження схем...».
-  }, [selectedModel, selectedGen, activeSearch, selectedSection, selectedSubsystem, showAllSchematics, canShowSchemes]);
+  }, [selectedModel, selectedGen, activeSearch, selectedSection, selectedSubsystem, showAllSchematics, canShowSchemes, selectedGenId, selectedSectionId, selectedSubsystemId, activeSection]);
 
   const loadActiveCar = () => {
     try {
@@ -620,6 +688,21 @@ export const SchemesCatalog: React.FC = () => {
 
       const apiGen = selectedGen === ALL_GENERATIONS ? undefined : selectedGen;
 
+      // Найглибший обраний вузол меню - за id: схеми беруться з його піддерева,
+      // назви не порівнюються (однойменні гілки не змішуються).
+      const realSubsystem =
+        selectedSubsystem &&
+        selectedSubsystem !== ALL_SUBSYSTEMS &&
+        !isFallbackSubsystem(selectedSubsystem);
+      const scopeNodeId = activeSearch
+        ? null
+        : (realSubsystem &&
+            (selectedSubsystemId ||
+              activeSection?.subsystems.find((item) => item.subsystem === selectedSubsystem)?.node_id)) ||
+          (selectedSection && (selectedSectionId || activeSection?.node_id)) ||
+          (apiGen && apiGen !== FLAT_GENERATION && selectedGenId) ||
+          null;
+
       const data = await api.getSchematics({
         model: apiModel,
         generation: apiGen,
@@ -630,7 +713,8 @@ export const SchemesCatalog: React.FC = () => {
           !isFallbackSubsystem(selectedSubsystem)
             ? selectedSubsystem
             : undefined,
-        q: activeSearch || undefined
+        q: activeSearch || undefined,
+        node_id: scopeNodeId,
       });
       // Відповідь із запізненням (користувач вже клікнув далі) - викидаємо,
       // щоб старий список не підміняв свіжий і не відкривав чужу схему.
@@ -687,6 +771,9 @@ export const SchemesCatalog: React.FC = () => {
   // Номери кроків рахуємо динамічно: якщо кроку покоління немає,
   // наступні зсуваються, щоб нумерація була послідовною.
   const generationNode = (gen: string) =>
+    (selectedGenId && gen === selectedGen
+      ? activeModelObj?.generation_nodes?.find((item) => item.node_id === selectedGenId)
+      : undefined) ||
     activeModelObj?.generation_nodes?.find(
       (item) => item.name === gen || generationKeysMatch(item.name, gen) || generationKeysMatch(item.label, gen),
     );
@@ -1023,9 +1110,13 @@ export const SchemesCatalog: React.FC = () => {
             2. Оберіть покоління
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-            {availableGenerations.map((gen) => {
-              const isSelected = selectedGen === gen;
-              const genNode = generationNode(gen);
+            {generationChoices.map(({ key: genKey, name: gen, node: choiceNode }) => {
+              const isSelected = choiceNode?.node_id
+                ? selectedGenId
+                  ? selectedGenId === choiceNode.node_id
+                  : selectedGen === gen
+                : selectedGen === gen;
+              const genNode = choiceNode || generationNode(gen);
               const isFlat = gen === FLAT_GENERATION;
               // Як картка підкатегорії в каталозі: фото повністю (object-contain),
               // назва, роки й кількість схем. «Без покоління» - фото моделі.
@@ -1037,7 +1128,7 @@ export const SchemesCatalog: React.FC = () => {
               const years = isFlat ? '' : (genNode?.code || '').trim();
               return (
                 <button
-                  key={gen}
+                  key={genKey}
                   aria-pressed={isSelected}
                   onClick={() =>
                     // Повторний клік по обраному поколінню - згортання: скидаємо
@@ -1045,7 +1136,13 @@ export const SchemesCatalog: React.FC = () => {
                     // показує розділи закритими (правило «закрито на вході»).
                     isSelected
                       ? goToStep({ generation: null, section: null, subsystem: null, all: null })
-                      : goToStep({ generation: gen, section: null, subsystem: null, all: null })
+                      : goToStep({
+                          generation: gen,
+                          gen_id: choiceNode?.node_id ? String(choiceNode.node_id) : null,
+                          section: null,
+                          subsystem: null,
+                          all: null,
+                        })
                   }
                   className={`h-full bg-white rounded-xl shadow-xs border hover:shadow-md active:scale-[0.98] transition-shadow duration-200 ease-out cursor-pointer group overflow-hidden flex items-center p-3 sm:p-5 text-left select-none ${
                     isSelected ? 'border-tesla-red ring-2 ring-tesla-red' : 'border-gray-100 hover:border-gray-200'
@@ -1150,9 +1247,14 @@ export const SchemesCatalog: React.FC = () => {
                   placement === 'top' || placement === 'bottom' || placement === 'photo';
                 return (
                 <button
-                  key={group.section}
+                  key={group.node_id ?? group.section}
                   onClick={() =>
-                    goToStep({ section: group.section, subsystem: null, all: null })
+                    goToStep({
+                      section: group.section,
+                      section_id: group.node_id ? String(group.node_id) : null,
+                      subsystem: null,
+                      all: null,
+                    })
                   }
                   className={`group flex ${isColumnPlacement ? 'flex-col gap-3 sm:gap-4' : 'items-center gap-4 sm:gap-5'} p-4 sm:p-5 rounded-2xl border border-gray-200 bg-white text-left transition-colors duration-200 hover:border-tesla-red hover:shadow-lg active:scale-[0.98] cursor-pointer`}
                 >
@@ -1285,8 +1387,13 @@ export const SchemesCatalog: React.FC = () => {
                 placement === 'top' || placement === 'bottom' || placement === 'photo';
               return (
               <button
-                key={sub.subsystem}
-                onClick={() => goToStep({ subsystem: sub.subsystem })}
+                key={sub.node_id ?? sub.subsystem}
+                onClick={() =>
+                  goToStep({
+                    subsystem: sub.subsystem,
+                    subsystem_id: sub.node_id ? String(sub.node_id) : null,
+                  })
+                }
                 className={`group flex ${isColumnPlacement ? 'flex-col gap-3 sm:gap-4' : 'items-center gap-4 sm:gap-5'} p-4 sm:p-5 rounded-2xl border border-gray-200 bg-white text-left transition-colors duration-200 hover:border-tesla-red hover:shadow-lg active:scale-[0.98] cursor-pointer`}
               >
                 {placement !== 'right' && placement !== 'bottom' && (

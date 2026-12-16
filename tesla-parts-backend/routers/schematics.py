@@ -385,6 +385,23 @@ def _subtree_ids_of(session: Session, node_ids: List[int]) -> List[int]:
     return list(result)
 
 
+def _scope_node(session: Session, node_id: Optional[int]) -> Optional[SchematicNode]:
+    """Вузол дерева схем, обраний у меню сайту (None - запит за назвами, старі посилання)."""
+    if not node_id:
+        return None
+    return session.get(SchematicNode, node_id)
+
+
+def _scope_model_name(session: Session, node: SchematicNode) -> Optional[str]:
+    model = session.get(SchematicModel, node.model_id) if node.model_id else None
+    return (model.name or "").strip() if model is not None else None
+
+
+def _bound_in_subtree_condition(session: Session, node: SchematicNode):
+    """Схеми, прив'язані до вузла або будь-якого його нащадка."""
+    return Schematic.schematic_node_id.in_(_subtree_ids_of(session, [node.id]))
+
+
 def _epc_subtree_ids(node_id: int, children: dict) -> List[int]:
     result: List[int] = []
     stack = [node_id]
@@ -877,6 +894,7 @@ def list_schematics(
     unassigned: bool = False,
     include_all: bool = False,
     own_only: bool = False,
+    node_id: Optional[int] = None,
     session: Session = Depends(get_session)
 ):
     target_model: Optional[str] = None
@@ -884,6 +902,14 @@ def list_schematics(
         model = None
         generation = None
     query = select(Schematic)
+    scope_node = _scope_node(session, node_id)
+    if scope_node is not None:
+        # Обраний у меню вузол (покоління, розділ, підсистема) - схеми всього
+        # його піддерева за прив'язкою; назви не порівнюються, тож однакові
+        # назви в різних гілках не зливаються.
+        query = query.where(_bound_in_subtree_condition(session, scope_node))
+        target_model = _scope_model_name(session, scope_node)
+        model = generation = section = subsystem = None
     if model and model != "all" and model != "Всі моделі":
         clean_model = model.strip()
         category_names = [
@@ -1119,6 +1145,7 @@ def get_schematic_sections(
     model: Optional[str] = None,
     generation: Optional[str] = None,
     own_only: bool = False,
+    generation_node_id: Optional[int] = None,
     session: Session = Depends(get_session)
 ):
     """Дерево «розділ → підсистеми» для схем обраної моделі.
@@ -1132,6 +1159,11 @@ def get_schematic_sections(
 
     target_model: Optional[str] = None
     query = select(Schematic)
+    scope_gen = _scope_node(session, generation_node_id)
+    if scope_gen is not None:
+        # Покоління обране в меню за id: розділи лише з його піддерева.
+        model = _scope_model_name(session, scope_gen)
+        generation = scope_gen.name
     if model and model != "all" and model != "Всі моделі":
         clean_model = model.strip()
         base_category = _base_category_name(clean_model, category_names_for_order)
@@ -1141,7 +1173,13 @@ def get_schematic_sections(
         # Текстовий фільтр за моделлю додається нижче разом із generation -
         # строго по колонках model і generation.
 
-    if target_model and generation is not None and generation not in (
+    if scope_gen is not None:
+        schematics = session.exec(
+            query.where(_bound_in_subtree_condition(session, scope_gen)).order_by(
+                Schematic.sort_order, Schematic.id
+            )
+        ).all()
+    elif target_model and generation is not None and generation not in (
         "Всі покоління",
         "all",
         "Усі покоління",
@@ -1264,54 +1302,83 @@ def get_schematic_sections(
         subsystem_name = (
             (subsystem_node.name or "Інше").strip() if subsystem_node else "Інше"
         )
+        # Групуємо за вузлом, а не за назвою: два однойменні розділи різних
+        # гілок (після перенесення) лишаються окремими картками.
         bucket = grouped.setdefault(
-            section_name,
-            {"section": section_name, "count": 0, "subsystems": {}, "image": None},
+            section_node.id,
+            {
+                "section": section_name,
+                "node_id": section_node.id,
+                "node": section_node,
+                "count": 0,
+                "subsystems": {},
+                "image": None,
+            },
         )
         bucket["count"] += 1
         _meta_add(section_meta, section_name, gen_key, section_node)
         if not bucket["image"] and item.image_url:
             bucket["image"] = item.image_url
         sub_bucket = bucket["subsystems"].setdefault(
-            subsystem_name, {"count": 0, "image": None}
+            subsystem_node.id if subsystem_node is not None else None,
+            {
+                "name": subsystem_name,
+                "node": subsystem_node,
+                "count": 0,
+                "image": None,
+            },
         )
         sub_bucket["count"] += 1
         _meta_add(subsystem_meta, subsystem_name, gen_key, subsystem_node)
         if not sub_bucket["image"] and item.image_url:
             sub_bucket["image"] = item.image_url
 
+    def _node_image(node, name: str, meta: dict, fallback: Optional[str]) -> Optional[str]:
+        # Фото й розміщення - з самого вузла; за назвою - лише запасний шлях.
+        if node is not None and node.image:
+            return node.image
+        return _image_for(meta, name, fallback)
+
+    def _node_placement(node, name: str, meta: dict) -> str:
+        if node is not None:
+            return getattr(node, "photo_placement", None) or "left"
+        return _placement_for(meta, name)
+
     sections = []
     for bucket in grouped.values():
+        subsystems = [
+            {
+                "subsystem": info["name"],
+                "node_id": sub_id,
+                "count": info["count"],
+                "image": _node_image(info["node"], info["name"], subsystem_meta, info.get("image")),
+                "photo_placement": _node_placement(info["node"], info["name"], subsystem_meta),
+                "_order": _catalog_position(info["node"]),
+            }
+            for sub_id, info in bucket["subsystems"].items()
+        ]
+        subsystems.sort(key=lambda sub: (sub["_order"], sub["subsystem"]))
+        for sub in subsystems:
+            sub.pop("_order", None)
         sections.append({
             "section": bucket["section"],
-            "image": _image_for(section_meta, bucket["section"], bucket.get("image")),
-            "photo_placement": _placement_for(section_meta, bucket["section"]),
+            "node_id": bucket["node_id"],
+            "image": _node_image(bucket["node"], bucket["section"], section_meta, bucket.get("image")),
+            "photo_placement": _node_placement(bucket["node"], bucket["section"], section_meta),
             "count": bucket["count"],
-            "subsystems": [
-                {
-                    "subsystem": name,
-                    "count": info["count"],
-                    "image": _image_for(subsystem_meta, name, info.get("image")),
-                    "photo_placement": _placement_for(subsystem_meta, name),
-                }
-                for name, info in sorted(bucket["subsystems"].items())
-            ],
+            "subsystems": subsystems,
+            "_order": _catalog_position(bucket["node"]),
         })
 
-    for section in sections:
-        section["subsystems"].sort(
-            key=lambda sub: (
-                _order_for(subsystem_meta, sub["subsystem"]),
-                sub["subsystem"],
-            )
-        )
     sections.sort(
         key=lambda item: (
-            _order_for(section_meta, item["section"]),
+            item["_order"],
             -item["count"],
             item["section"],
         )
     )
+    for section in sections:
+        section.pop("_order", None)
     def _level_items(rows):
         return [
             {
@@ -1335,7 +1402,15 @@ def get_schematic_sections(
                 .order_by(Schematic.sort_order, Schematic.id)
             ).all()
         )
-        if requested_gen:
+        if scope_gen is not None:
+            generation_schematics = _level_items(
+                session.exec(
+                    select(Schematic)
+                    .where(Schematic.schematic_node_id == scope_gen.id)
+                    .order_by(Schematic.sort_order, Schematic.id)
+                ).all()
+            )
+        elif requested_gen:
             gen_node = next(
                 (
                     n for n in _epc_generation_nodes(session, epc_model)
@@ -1589,6 +1664,7 @@ def get_subsystem_info(
     section: Optional[str] = None,
     subsystem: Optional[str] = None,
     generation: Optional[str] = None,
+    node_id: Optional[int] = None,
     session: Session = Depends(get_session)
 ):
     """Товари підсистеми дерева схем - через хотспоти її схем (product_id).
@@ -1603,7 +1679,8 @@ def get_subsystem_info(
         "product_ids": [],
         "products": [],
     }
-    if not subsystem:
+    scope_node = _scope_node(session, node_id)
+    if not subsystem and scope_node is None:
         return empty
 
     wanted_model = _epc_model_by_name(session, model) if model else None
@@ -1612,6 +1689,13 @@ def get_subsystem_info(
     target = None
     target_nodes: list = []
     best_score = -1
+    if scope_node is not None:
+        # Підсистема обрана в меню за id - шукати за назвою не треба.
+        target = scope_node
+        target_nodes = session.exec(
+            select(SchematicNode).where(SchematicNode.model_id == scope_node.model_id)
+        ).all()
+        search_models = []
     for epc_model in search_models:
         if epc_model is None:
             continue
@@ -2066,7 +2150,12 @@ def get_schematic_model_options(session: Session = Depends(get_session)):
             merged_nodes: dict = {}
             merged_order: list = []
             for node in gen_nodes:
-                key = _generation_canonical(node.name, node.code)
+                # Дубль - лише та сама назва І ті самі роки. Два «Classic» з різними
+                # роками (покоління перенесене з іншої моделі) - різні покоління.
+                key = (
+                    _generation_canonical(node.name, node.code),
+                    _year_range_start(node.code) or _year_range_start(_generation_code_from_name(node.name)),
+                )
                 current = merged_nodes.get(key)
                 if current is None:
                     merged_nodes[key] = node
@@ -2082,8 +2171,23 @@ def get_schematic_model_options(session: Session = Depends(get_session)):
             gn = []
             total = 0
             merged_gen_nodes = [merged_nodes[key] for key in merged_order]
-            for node in merged_gen_nodes:
-                cnt = len(_strict_generation_schematic_ids(session, name, node.name))
+            members: dict = {}
+            for node in gen_nodes:
+                members.setdefault(
+                    (
+                        _generation_canonical(node.name, node.code),
+                        _year_range_start(node.code) or _year_range_start(_generation_code_from_name(node.name)),
+                    ),
+                    [],
+                ).append(node.id)
+            for key, node in zip(merged_order, merged_gen_nodes):
+                # Кількість - за прив'язкою в піддереві вузла(ів) покоління.
+                subtree = _subtree_ids_of(session, members.get(key, [node.id]))
+                cnt = session.exec(
+                    select(func.count(Schematic.id)).where(
+                        Schematic.schematic_node_id.in_(subtree)
+                    )
+                ).one() or 0
                 total += cnt
                 gn.append({
                     "name": node.name,
@@ -2266,6 +2370,7 @@ def get_schematic(schematic_id: int, session: Session = Depends(get_session)):
         id=schematic.id,
         title=schematic.title,
         model=_effective_model,
+        menu_path=_menu_path(schematic, _subs_by_id),
         orphan_reason=_orphan_reason(schematic, _subs_by_id, _models_by_id),
         generation=_display_generation_name(schematic, _subs_by_id, _has_generations),
         section=schematic.section,
@@ -2281,6 +2386,31 @@ def get_schematic(schematic_id: int, session: Session = Depends(get_session)):
         image_height=size[1] if size else None,
         hotspots=formatted_hotspots
     )
+
+def _menu_path(schematic, by_id: dict) -> Optional[dict]:
+    """Покоління / розділ / підсистема схеми за id вузлів - як їх групує меню
+    (`/sections`): підсистема - вузол схеми, розділ - його батько."""
+    node = by_id.get(schematic.schematic_node_id) if schematic.schematic_node_id else None
+    if node is None:
+        return None
+    chain = _subcategory_chain(node, by_id)
+    gen_node = next(
+        (n for n in chain if n.parent_id is None and _is_generation_subcategory(n)),
+        None,
+    )
+    filtered = [n for n in chain if not _is_generation_subcategory(n)]
+    if len(filtered) >= 2:
+        section_node, subsystem_node = filtered[1], filtered[0]
+    elif filtered:
+        section_node, subsystem_node = filtered[0], None
+    else:
+        section_node = subsystem_node = None
+    return {
+        "generation_node_id": gen_node.id if gen_node is not None else None,
+        "section_node_id": section_node.id if section_node is not None else None,
+        "subsystem_node_id": subsystem_node.id if subsystem_node is not None else None,
+    }
+
 
 def _resolve_hotspot_part_number(session, hotspot_payload):
     """Парт-номер точки - лише те, що ввів адміністратор, без автопідстановки

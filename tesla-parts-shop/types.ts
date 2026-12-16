@@ -165,6 +165,8 @@ export interface SchematicModelOption {
     label: string;
     code?: string;
     subcategory_id?: number | null;
+    /** Id вузла-покоління дерева схем; null - покоління лише з текстів схем. */
+    node_id?: number | null;
     year_start?: number | null;
     count: number;
     /** Фото покоління для меню схем (фото для схем або фото підкатегорії каталогу) */
@@ -178,6 +180,8 @@ export interface SchematicModelOption {
 /** Підсистема всередині розділу схем (напр. «Защита днища и диффузор»). */
 export interface SchematicSubsystem {
   subsystem: string;
+  /** Id вузла дерева схем (= підкатегорії каталогу); null - кошик «Інше». */
+  node_id?: number | null;
   count: number;
   /** Картинка підкатегорії з каталогу (якщо адміністратор її завантажив). */
   image?: string | null;
@@ -195,6 +199,8 @@ export interface SchematicLevelItem {
 
 export interface SchematicSectionGroup {
   section: string;
+  /** Id вузла розділу: однойменні розділи різних гілок - різні картки. */
+  node_id?: number | null;
   /** Картинка розділу - з однойменної підкатегорії каталогу. */
   image?: string | null;
   /** Розміщення фото вузла: photo/none/left/right/top/bottom; відсутність - як зараз (фото зліва). */
@@ -256,6 +262,12 @@ export interface SchematicSummary {
 export interface Schematic {
   id: number;
   title: string;
+  /** Шлях у меню схем за id вузлів (крихти ведуть саме в цю гілку). */
+  menu_path?: {
+    generation_node_id?: number | null;
+    section_node_id?: number | null;
+    subsystem_node_id?: number | null;
+  } | null;
   model: string;
   generation: string;
   section: string;

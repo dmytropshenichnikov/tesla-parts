@@ -489,8 +489,11 @@ export const api = {
     subsystem?: string;
     q?: string;
     own_only?: boolean;
+    /** Обраний у меню вузол: схеми його піддерева, назви не порівнюються. */
+    node_id?: number | null;
   }): Promise<SchematicSummary[]> => {
     const searchParams = new URLSearchParams();
+    if (params?.node_id) searchParams.append('node_id', String(params.node_id));
     if (params?.model) searchParams.append('model', params.model);
     if (params?.generation) searchParams.append('generation', params.generation);
     if (params?.own_only) searchParams.append('own_only', 'true');
@@ -521,9 +524,10 @@ export const api = {
    * Дає той самий шлях до схеми, що й у каталозі: авто → розділ → підсистема.
    */
   getSchematicSections: async (
-    params?: { model?: string; generation?: string; own_only?: boolean }
+    params?: { model?: string; generation?: string; own_only?: boolean; generation_node_id?: number | null }
   ): Promise<SchematicSectionGroup[]> => {
     const searchParams = new URLSearchParams();
+    if (params?.generation_node_id) searchParams.append('generation_node_id', String(params.generation_node_id));
     if (params?.model) searchParams.append('model', params.model);
     if (params?.generation) searchParams.append('generation', params.generation);
     if (params?.own_only) searchParams.append('own_only', 'true');
@@ -546,6 +550,8 @@ export const api = {
     model?: string;
     generation?: string;
     own_only?: boolean;
+    /** Покоління, обране в меню за id (два «Classic» в одній моделі - різні). */
+    generation_node_id?: number | null;
   }): Promise<{
     sections: SchematicSectionGroup[];
     model_schematics: SchematicLevelItem[];
@@ -555,6 +561,7 @@ export const api = {
     if (params.model) searchParams.append('model', params.model);
     if (params.generation) searchParams.append('generation', params.generation);
     if (params.own_only) searchParams.append('own_only', 'true');
+    if (params.generation_node_id) searchParams.append('generation_node_id', String(params.generation_node_id));
     const queryString = searchParams.toString();
     try {
       const res = await apiFetch(`/schematics/sections${queryString ? `?${queryString}` : ''}`);
@@ -616,9 +623,12 @@ export const api = {
     subsystem?: string;
     generation?: string;
     section?: string;
+    /** Підсистема, обрана в меню за id - без пошуку за назвою. */
+    node_id?: number | null;
   }): Promise<{ subcategory_id: number | null; subcategory_name?: string; schematic_node_id?: number | null; product_ids?: string[]; products?: Product[] }> => {
     if (!params.subsystem) return { subcategory_id: null };
     const searchParams = new URLSearchParams();
+    if (params.node_id) searchParams.append('node_id', String(params.node_id));
     if (params.model) searchParams.append('model', params.model);
     if (params.generation) searchParams.append('generation', params.generation);
     if (params.section) searchParams.append('section', params.section);

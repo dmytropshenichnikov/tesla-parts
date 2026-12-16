@@ -440,10 +440,14 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
       .getSchematicSections({
         model: schematic.model,
         generation: contextGen || undefined,
+        generation_node_id: schematic.menu_path?.generation_node_id ?? null,
       })
       .then((list) => {
         if (cancelled) return;
-        const group = list.find((g) => g.section === schematic.section);
+        const sectionId = schematic.menu_path?.section_node_id;
+        const group =
+          (sectionId ? list.find((g) => g.node_id === sectionId) : undefined) ||
+          list.find((g) => g.section === schematic.section);
         setSiblingSubsystems(group?.subsystems || []);
       })
       .catch(() => {
@@ -452,7 +456,7 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [schematic?.model, schematic?.section, contextGen]);
+  }, [schematic?.model, schematic?.section, contextGen, schematic?.menu_path?.generation_node_id, schematic?.menu_path?.section_node_id]);
 
   // Власні схеми обраного покоління: за назвами підсистем розуміємо, де базова
   // схема - і кажемо про це в перемикачі вузлів, не вдаючи «Highland» скрізь.
@@ -747,30 +751,36 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
   // Каталог очікує короткий ключ покоління («Palladium»), а повна мітка
   // («Palladium 2021-2025») їм не розпізнається і вибір покоління скидається
   // на кроці 2 - тому всі сегменти крошок і посилання назад ідуть через ключ.
-  const shopQuery = `model=${encodeURIComponent(schematic.model)}&generation=${encodeURIComponent(catalogGenerationKey(contextGen || schematic.generation, schematic.model))}`;
+  // Id вузлів гілки схеми: однойменні покоління/розділи (після перенесення)
+  // не плутаються. Покоління з контексту, відмінне від свого, - без id.
+  const menuPath = schematic.menu_path || null;
+  const genIdQuery =
+    menuPath?.generation_node_id && !showBaseSchemeNote ? `&gen_id=${menuPath.generation_node_id}` : '';
+  const sectionIdQuery = menuPath?.section_node_id ? `&section_id=${menuPath.section_node_id}` : '';
+  const shopQuery = `model=${encodeURIComponent(schematic.model)}&generation=${encodeURIComponent(catalogGenerationKey(contextGen || schematic.generation, schematic.model))}${genIdQuery}`;
   // Фіксовані шляхи повернення: підсистеми розділу (крок, де обирають вузол) та
   // всі схеми розділу. Обидва не залежать від історії браузера.
   const backToPath = schematic.section
-    ? `/schemes?${shopQuery}&section=${encodeURIComponent(schematic.section)}`
+    ? `/schemes?${shopQuery}&section=${encodeURIComponent(schematic.section)}${sectionIdQuery}`
     : `/schemes?${shopQuery}`;
   // «Усі схеми розділу» - це прапорець all=1 разом із розділом.
   // Раніше тут передавалась підсистема «all», якої не існує: у магазині така
   // підсистема нічого не знаходила («all» у крихтах і «Схем не знайдено»).
   const allSchemesPath = schematic.section
-    ? `/schemes?${shopQuery}&section=${encodeURIComponent(schematic.section)}&all=1`
+    ? `/schemes?${shopQuery}&section=${encodeURIComponent(schematic.section)}${sectionIdQuery}&all=1`
     : `/schemes?${shopQuery}&all=1`;
   const crumbChain = [
     { label: `${schematic.model} ${displayGen}`, to: `/schemes?${shopQuery}` },
     schematic.section
       ? {
           label: schematic.section,
-          to: `/schemes?${shopQuery}&section=${encodeURIComponent(schematic.section)}`,
+          to: `/schemes?${shopQuery}&section=${encodeURIComponent(schematic.section)}${sectionIdQuery}`,
         }
       : null,
     schematic.subsystem
       ? {
           label: schematic.subsystem,
-          to: `/schemes?${shopQuery}&section=${encodeURIComponent(schematic.section)}&subsystem=${encodeURIComponent(schematic.subsystem)}`,
+          to: `/schemes?${shopQuery}&section=${encodeURIComponent(schematic.section)}${sectionIdQuery}&subsystem=${encodeURIComponent(schematic.subsystem)}${menuPath?.subsystem_node_id ? `&subsystem_id=${menuPath.subsystem_node_id}` : ''}`,
         }
       : null,
     { label: schematic.title, to: null },
@@ -859,7 +869,7 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
             ) : (
               <Link
                 key={sub.subsystem}
-                to={`/schemes?${shopQuery}&section=${encodeURIComponent(schematic.section)}&subsystem=${encodeURIComponent(sub.subsystem)}`}
+                to={`/schemes?${shopQuery}&section=${encodeURIComponent(schematic.section)}${sectionIdQuery}&subsystem=${encodeURIComponent(sub.subsystem)}${sub.node_id ? `&subsystem_id=${sub.node_id}` : ''}`}
                 className="inline-flex items-center px-3 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:border-tesla-red hover:text-tesla-red text-xs font-montserrat font-bold transition-colors shrink-0"
               >
                 {sub.subsystem}

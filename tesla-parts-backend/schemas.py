@@ -493,6 +493,9 @@ class SchematicRead(SchematicBase):
     # збігався з картинкою (інакше точки схеми з'їжджають).
     image_width: int | None = None
     image_height: int | None = None
+    # Шлях схеми в меню сайту за id вузлів: generation_node_id, section_node_id,
+    # subsystem_node_id - щоб крихти вели саме в її гілку, а не в однойменну.
+    menu_path: dict | None = None
     hotspots: List[SchematicHotspotRead] = []
 
 
