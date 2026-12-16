@@ -2369,13 +2369,18 @@ export const SchematicManager: React.FC = () => {
       // моделі: у scope всієї моделі generation у запит не шлемо взагалі.
       const omitGenerationScope =
         !filterOrphans && !searchQuery && selectedTreeNodeId == null;
+      // Обрано вузол дерева: схеми беремо за прив'язкою (піддерево id нижче),
+      // а не за текстом розділу - після нового рівня в каталозі текст розділу
+      // схеми = верхній вузол, і за назвою нижчого вузла список був порожній.
+      const byNode =
+        selectedTreeNodeId != null && !searchQuery && !filterOrphans && !includeAll;
       const data = await api.getSchematics({
         model: includeAll ? undefined : filterModel || undefined,
         generation:
-          includeAll || !needsGeneration || omitGenerationScope
+          includeAll || !needsGeneration || omitGenerationScope || byNode
             ? undefined
             : filterGeneration || undefined,
-        section: includeAll ? undefined : filterSection || undefined,
+        section: includeAll || byNode ? undefined : filterSection || undefined,
         q: searchQuery || undefined,
         unassigned: filterOrphans || undefined,
         include_all: includeAll || undefined,
@@ -2388,7 +2393,7 @@ export const SchematicManager: React.FC = () => {
       // давало порожній список («Схем не знайдено»), хоча на сайті схема є.
       const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
       let filtered = data;
-      if (filterSubsystem) {
+      if (filterSubsystem && !byNode) {
         filtered = filtered.filter((item) => norm(item.subsystem) === norm(filterSubsystem));
       }
       // Панель обраного вузла = схеми його ПІДДЕРЕВА (сам вузол + усі
@@ -2398,18 +2403,11 @@ export const SchematicManager: React.FC = () => {
       // Неприв'язані (обидва id порожні) лишаємо тільки коли бекенд уже
       // відфільтрував за розділом (filterSection заданий); без розділу
       // (корінь покоління) неприв'язана схема в піддерево не входить.
-      if (
-        selectedTreeNodeId != null &&
-        selectedSubtreeNodeIds &&
-        !searchQuery &&
-        !filterOrphans &&
-        !includeAll
-      ) {
+      if (byNode && selectedSubtreeNodeIds) {
         const subtreeIds = selectedSubtreeNodeIds;
         filtered = filtered.filter((item) => {
           const boundId = item.schematic_node_id ?? item.subcategory_id ?? null;
-          if (boundId == null) return Boolean(filterSection);
-          return subtreeIds.has(boundId);
+          return boundId != null && subtreeIds.has(boundId);
         });
       }
       setSchematics(filtered);
