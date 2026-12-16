@@ -376,6 +376,15 @@ def _epc_node_chain(node: SchematicNode, by_id: dict) -> List[SchematicNode]:
     return chain
 
 
+def _subtree_ids_of(session: Session, node_ids: List[int]) -> List[int]:
+    """Вузли разом з усіма нащадками (для фільтрів за назвою розділу/підсистеми)."""
+    children = _epc_children_map(_epc_all_nodes(session))
+    result: set = set()
+    for node_id in node_ids:
+        result.update(_epc_subtree_ids(node_id, children))
+    return list(result)
+
+
 def _epc_subtree_ids(node_id: int, children: dict) -> List[int]:
     result: List[int] = []
     stack = [node_id]
@@ -916,38 +925,36 @@ def list_schematics(
         section_condition = func.trim(Schematic.section) == section_value
         # Зв'язок за id переживає перейменування розділу в каталозі
         target_epc_model = _epc_model_by_name(session, target_model) if target_model else None
+        # Порівняння в Python: lower() у SQLite не знає кирилиці.
         linked_sections = [
             node.id
-            for node in session.exec(
-                select(SchematicNode).where(
-                    func.lower(func.trim(SchematicNode.name))
-                    == section_value.lower()
-                )
-            ).all()
-            if target_epc_model is None or node.model_id == target_epc_model.id
+            for node in _epc_all_nodes(session)
+            if _norm_key(node.name) == _norm_key(section_value)
+            and (target_epc_model is None or node.model_id == target_epc_model.id)
         ]
         if linked_sections:
+            # Схема прив'язана до листа, а розділ може бути на будь-якій глибині
+            # (новий рівень у каталозі) - беремо все піддерево розділу.
             section_condition = or_(
-                section_condition, Schematic.schematic_node_id.in_(linked_sections)
+                section_condition,
+                Schematic.schematic_node_id.in_(_subtree_ids_of(session, linked_sections)),
             )
         query = query.where(section_condition)
     if subsystem:
         subsystem_value = subsystem.strip()
         subsystem_condition = func.trim(Schematic.subsystem) == subsystem_value
         target_epc_model = _epc_model_by_name(session, target_model) if target_model else None
+        # Порівняння в Python: lower() у SQLite не знає кирилиці.
         linked_subsystems = [
             node.id
-            for node in session.exec(
-                select(SchematicNode).where(
-                    func.lower(func.trim(SchematicNode.name))
-                    == subsystem_value.lower()
-                )
-            ).all()
-            if target_epc_model is None or node.model_id == target_epc_model.id
+            for node in _epc_all_nodes(session)
+            if _norm_key(node.name) == _norm_key(subsystem_value)
+            and (target_epc_model is None or node.model_id == target_epc_model.id)
         ]
         if linked_subsystems:
             subsystem_condition = or_(
-                subsystem_condition, Schematic.schematic_node_id.in_(linked_subsystems)
+                subsystem_condition,
+                Schematic.schematic_node_id.in_(_subtree_ids_of(session, linked_subsystems)),
             )
         query = query.where(subsystem_condition)
     if q:
