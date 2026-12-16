@@ -933,6 +933,9 @@ const SubcategoryItem: React.FC<SubcategoryItemProps> = ({
                   onCopyProduct={onCopyProduct}
                   onReorderProducts={onReorderProducts}
                   onUpdateSubcategorySort={onUpdateSubcategorySort}
+                  draggedSubcategoryId={draggedSubcategoryId}
+                  onSubcategoryDragStart={onSubcategoryDragStart}
+                  onReorderSubcategories={onReorderSubcategories}
                 />
               ))}
             </div>
