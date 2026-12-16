@@ -1,4 +1,4 @@
-"""Парт-номер точки при збереженні: підставляється лише спільний код варіантів."""
+"""Парт-номер точки при збереженні - лише ручний, без підстановки з товарів."""
 
 import json
 from types import SimpleNamespace
@@ -39,12 +39,12 @@ def test_manual_code_kept(session):
     assert _resolve_hotspot_part_number(session, _payload("X-1", variant_ids=("lh", "rh"))) == "X-1"
 
 
-def test_single_product_fills_code(session):
-    assert _resolve_hotspot_part_number(session, _payload(variant_ids=("lh",))) == "600587400J"
+def test_single_product_does_not_fill_code(session):
+    assert _resolve_hotspot_part_number(session, _payload(variant_ids=("lh",))) == ""
 
 
-def test_same_code_variants_fill_code(session):
-    assert _resolve_hotspot_part_number(session, _payload(variant_ids=("lh", "lh2"))) == "600587400J"
+def test_same_code_variants_do_not_fill_code(session):
+    assert _resolve_hotspot_part_number(session, _payload(variant_ids=("lh", "lh2"))) == ""
 
 
 def test_different_codes_stay_empty(session):

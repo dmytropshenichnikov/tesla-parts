@@ -6356,16 +6356,7 @@ export const SchematicManager: React.FC = () => {
                                 // Показуємо, що саме додали: підсвітка + прокрутка
                                 setFlashVariantIdx(currentVars.length);
 
-                                // Парт-номер точки заповнюємо лише при прив'язці ПЕРШОГО
-                                // варіанта і лише якщо поле порожнє. Інакше кожне
-                                // додавання 2-го/3-го товару (напр. 4 види мастила
-                                // в одній точці) знову підтягує чужий артикул,
-                                // який доводиться щоразу видаляти вручну.
-                                // Назву точки НЕ чіпаємо: у схемах вона = назва вузла
-                                // («ЗАХИСТИ ЗАДНІ»), а не назва товару.
-                                if (currentVars.length === 0 && !selectedHotspot.part_number && p.detail_number) {
-                                  handleUpdateHotspot(selectedHotspotIdx, 'part_number', p.detail_number);
-                                }
+                                // Парт-номер точки - лише вручну (без підстановки з товару).
                               } else {
                                 const { varIdx } = variantModalTarget;
                                 const updatedVars = [...(selectedHotspot.variants || [])];

@@ -2261,36 +2261,8 @@ def get_schematic(schematic_id: int, session: Session = Depends(get_session)):
     )
 
 def _resolve_hotspot_part_number(session, hotspot_payload):
-    """Парт-номер точки при збереженні: ручний номер точки має пріоритет,
-    інакше беремо detail_number товару САМОЇ цієї точки (product_id або
-    першого привʼязаного варіанта). Жодного запозичення з інших точок
-    чи з «першого товару схеми» - регресія 341: код однієї точки
-    зʼявлявся на сусідній після збереження.
-    Варіанти з різними кодами (напр. LH і RH) - спільного коду немає,
-    поле лишається порожнім, як його залишив адміністратор."""
-    manual = (hotspot_payload.part_number or "").strip()
-    if manual:
-        return hotspot_payload.part_number
-    product_ids = [hotspot_payload.product_id] if hotspot_payload.product_id else []
-    if not product_ids and hotspot_payload.variants_json:
-        try:
-            parsed_variants = json.loads(hotspot_payload.variants_json)
-        except Exception:
-            parsed_variants = []
-        if isinstance(parsed_variants, list):
-            product_ids = [
-                variant["product_id"]
-                for variant in parsed_variants
-                if isinstance(variant, dict) and variant.get("product_id")
-            ]
-    codes = []
-    for product_id in product_ids:
-        product = session.get(Product, product_id)
-        code = (product.detail_number or "").strip() if product else ""
-        if code and code not in codes:
-            codes.append(code)
-    if len(codes) == 1:
-        return codes[0]
+    """Парт-номер точки - лише те, що ввів адміністратор, без автопідстановки
+    з товарів: на точці бувають позиції, яких ще немає в каталозі."""
     return hotspot_payload.part_number
 
 

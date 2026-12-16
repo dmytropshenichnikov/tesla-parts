@@ -47,33 +47,9 @@ const variantCode = (name?: string): string => {
   return match ? match[1] : '';
 };
 
-// Для порівняння варіантів ширше: «КОД- назва», «КОД1, КОД2 - назва».
-const VARIANT_CODES_RE = /^([0-9A-Za-z]+(?:-[0-9A-Za-z]+)*(?:\s*,\s*[0-9A-Za-z]+(?:-[0-9A-Za-z]+)*)*)\s*-\s+/;
-
-/** Варіанти точки мають різні коди (різні деталі на одній позиції). */
-const hasDistinctVariantCodes = (hotspot: SchematicHotspot): boolean => {
-  const codes = new Set(
-    (hotspot.variants || [])
-      .map((variant) => compactCode(((variant.name || '').trim().match(VARIANT_CODES_RE) || [])[1]))
-      .filter(Boolean)
-  );
-  return codes.size > 1;
-};
-
-/**
- * Код точки для показу на вітрині: власний `part_number`, а якщо він порожній -
- * префікс «код -» з назви першого варіанта (у схемі 174 коди точок 1 і 12
- * живуть тільки там). Немає ні того, ні іншого - порожній рядок, і рендер
- * рядок коду тоді просто не показує (без порожніх «null»-заглушок).
- */
-const hotspotDisplayCode = (hotspot: SchematicHotspot): string => {
-  const own = (hotspot.part_number || '').trim();
-  if (own) return own;
-  // Різні коди у варіантів - спільного коду точки немає: код першого варіанта
-  // в заголовку вводив би в оману (кожен варіант показує свій код сам).
-  if (hasDistinctVariantCodes(hotspot)) return '';
-  return variantCode(hotspot.variants?.[0]?.name);
-};
+/** Код точки для показу на вітрині - лише той, що вписав адміністратор. */
+const hotspotDisplayCode = (hotspot: SchematicHotspot): string =>
+  (hotspot.part_number || '').trim();
 
 /** Підпис варіанта - повна назва товару з кодом, як у каталозі. */
 const variantDisplayName = (variant: HotspotVariant): string => {
