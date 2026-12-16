@@ -601,6 +601,30 @@ export const SchematicManager: React.FC = () => {
     return byId;
   }, [schematicTreeModels]);
 
+  /** Повний шлях вузла за id (усі рівні, хоч 5): модель › … › вузол. */
+  const nodePathLabels = (nodeId: number | null): string[] | null => {
+    if (!nodeId) return null;
+    if (nodeId < 0) {
+      const model = schematicTreeModels.find((m) => m.id === -nodeId);
+      return model ? [model.name] : null;
+    }
+    const names: string[] = [];
+    let current = schematicNodeIndex.get(nodeId);
+    if (!current) return null;
+    const modelName = current.modelName;
+    const seen = new Set<number>();
+    let cursor: number | null = nodeId;
+    while (cursor != null && current && !seen.has(cursor)) {
+      seen.add(cursor);
+      names.unshift(current.code && current.parentId == null && isGenerationCode(current.code)
+        ? `${current.name} ${current.code}`.replace(/\s+/g, ' ').trim()
+        : current.name);
+      cursor = current.parentId;
+      current = cursor != null ? schematicNodeIndex.get(cursor) : undefined;
+    }
+    return [modelName, ...names];
+  };
+
   /**
    * Місце вузла дерева схем: модель, покоління, розділ, підсистема.
    * Джерело - прив'язка за id, тому перенесення вузла не розриває схему.
@@ -886,8 +910,13 @@ export const SchematicManager: React.FC = () => {
     return { start: null, end: null } as { start: number | null; end: number | null };
   };
   const mergedGenerationOptions = (option: SchematicModelOption): GenerationOptionItem[] => {
+    // Ключ - id вузла покоління: два «Classic» в одній моделі - різні покоління.
     const byName = new Map<string, GenerationOptionItem>();
     const keyOf = (name: string) => name.trim().toLowerCase();
+    const keyFor = (item: { name: string; node_id?: number | null; subcategory_id?: number | null }) => {
+      const id = item.node_id ?? item.subcategory_id;
+      return id != null ? `id:${id}` : keyOf(item.name);
+    };
     const backendItems: GenerationOptionItem[] =
       option.generation_nodes && option.generation_nodes.length > 0
         ? option.generation_nodes
@@ -901,15 +930,15 @@ export const SchematicManager: React.FC = () => {
               count: 0,
             }));
     for (const item of backendItems) {
-      if (item.name) byName.set(keyOf(item.name), item);
+      if (item.name) byName.set(keyFor(item), item);
     }
     const treeModel =
       schematicTreeModels.find((m) => m.id === option.category_id) ||
       schematicTreeModels.find((m) => m.name === option.category);
     for (const node of treeModel?.nodes || []) {
       if (!isGenerationTreeNode(node)) continue;
-      const k = keyOf(node.name);
-      if (byName.has(k)) continue;
+      const k = `id:${node.id}`;
+      if (byName.has(k) || byName.has(keyOf(node.name))) continue;
       const years = parseGenerationYears(node.code);
       const code = (node.code || '').trim();
       byName.set(k, {
@@ -2724,6 +2753,10 @@ export const SchematicManager: React.FC = () => {
   // розділ → підсистема. Потрібен верхній кнопці «Додати схему», щоб схема
   // одразу прив'язувалась до вузла, а не лише до текстових назв.
   const resolveTreeNodeIdForFilters = (): number | null => {
+    // Вузол, обраний у дереві, - за id: однакові назви не плутаються.
+    if (selectedTreeNodeId != null && schematicNodeIndex.has(selectedTreeNodeId)) {
+      return selectedTreeNodeId;
+    }
     const option = modelOptions.find((o) => o.category === filterModel);
     const model =
       schematicTreeModels.find((m) => m.name === filterModel) ||
@@ -3372,7 +3405,7 @@ export const SchematicManager: React.FC = () => {
       return;
     }
     const generation =
-      mergedGenerationOptions(option).length > 1 || (option.flat_count || 0) > 0
+      categoryHasGenerations(option) || (option.flat_count || 0) > 0
         ? editingSchematic?.generation
         : undefined;
     setSectionOptionsLoading(true);
@@ -3718,7 +3751,10 @@ export const SchematicManager: React.FC = () => {
     // «губились» в «Інше» після перенесення між розділами (розділ міняється,
     // підсистема скидається, про неї забувають). Якщо підрозділів немає
     // (КОЛЕСА/ДИНАМІКИ) — порожня підсистема нормальна.
+    // Прив'язка за id сама задає місце схеми (хоч розділ із підрозділами) -
+    // перевірка лише для схеми без прив'язки.
     if (
+      formSubcategoryId == null &&
       editingSchematic.section &&
       catalogSubsystems.length > 0 &&
       !editingSchematic.subsystem.trim()
@@ -3742,7 +3778,13 @@ export const SchematicManager: React.FC = () => {
       const subsystemIsManual =
         subsystemMode === 'custom' ||
         (manualSubsystemName !== '' && catalogSubsystems.length === 0);
-      if (manualSectionName && (sectionMode === 'custom' || subsystemIsManual)) {
+      // Є прив'язка за id - вузол за назвами не шукаємо: однакові назви
+      // перепривʼязали б схему до першого збігу.
+      if (
+        resolvedSubcategoryId == null &&
+        manualSectionName &&
+        (sectionMode === 'custom' || subsystemIsManual)
+      ) {
         const binding = await ensureSchematicBindingForManualPath(
           manualSectionName,
           manualSubsystemName,
@@ -5278,14 +5320,14 @@ export const SchematicManager: React.FC = () => {
           <p className="text-xs text-gray-500 break-words">
             Поточний шлях:{' '}
             <span className="font-semibold text-gray-700">
-              {[
+              {(nodePathLabels(formSubcategoryId) || [
                 formCategory || editingSchematic.model,
                 activeCategoryOption && !categoryHasGenerations(activeCategoryOption)
                   ? ''
                   : editingSchematic.generation,
                 editingSchematic.section,
                 editingSchematic.subsystem,
-              ]
+              ])
                 .filter(Boolean)
                 .join(' › ') || 'не задано'}
             </span>
