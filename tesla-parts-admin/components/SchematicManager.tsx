@@ -194,7 +194,6 @@ const pickDefaultOption = (options: SchematicModelOption[]): SchematicModelOptio
   if (options.length === 0) return null;
   return (
     options.find((o) => o.category.toLowerCase() === 'model 3 highland') ||
-    options.find((o) => !o.is_accessory) ||
     options[0]
   );
 };
@@ -935,13 +934,11 @@ export const SchematicManager: React.FC = () => {
   };
 
   // Підпис моделі в списку: справжні покоління (вузли з роками), а якщо їх
-  // немає (аксесуари) - кількість розділів, без службового «Універсальні».
+  // немає - кількість розділів.
   const modelStructureLabel = (option: SchematicModelOption): string => {
-    const generations = option.is_accessory
-      ? []
-      : mergedGenerationOptions(option).filter(
-          (item) => item.subcategory_id != null || item.node_id != null
-        );
+    const generations = mergedGenerationOptions(option).filter(
+      (item) => item.subcategory_id != null || item.node_id != null
+    );
     if (generations.length > 0) {
       return pluralWord(generations.length, 'покоління', 'покоління', 'поколінь');
     }
@@ -952,11 +949,10 @@ export const SchematicManager: React.FC = () => {
     return pluralWord(sections, 'розділ', 'розділи', 'розділів');
   };
 
-  const activeFilterOption =modelOptions.find((o) => o.category === filterModel) || null;
-  const filterGenerationOptions =
-    activeFilterOption && !activeFilterOption.is_accessory
-      ? mergedGenerationOptions(activeFilterOption)
-      : [];
+  const activeFilterOption = modelOptions.find((o) => o.category === filterModel) || null;
+  const filterGenerationOptions = activeFilterOption
+    ? mergedGenerationOptions(activeFilterOption)
+    : [];
   const needsGeneration = filterGenerationOptions.length > 1;
   const sectionStepNumber = 1;
   const subsystemStepNumber = 2;
@@ -1101,9 +1097,7 @@ export const SchematicManager: React.FC = () => {
   // Спільний вибір моделі з лендингу (фільтри + панель вмісту). Розкриттям
   // акордеона тут не керуємо: його вмикає лише шеврон рядка.
   const applyLandingModelSelection = (option: SchematicModelOption) => {
-    const generationNames = option.is_accessory
-      ? []
-      : mergedGenerationOptions(option).map((node) => node.name);
+    const generationNames = mergedGenerationOptions(option).map((node) => node.name);
     const defaultGeneration =
       generationNames.length > 1
         ? generationNames.includes(option.generation)
@@ -2308,7 +2302,7 @@ export const SchematicManager: React.FC = () => {
       setShowAllOfSection(false);
     }
     const category = modelOptions.find((o) => o.category === filterModel);
-    if (!filterModel || !category || category.is_accessory) {
+    if (!filterModel || !category) {
       setFilterSections([]);
       return;
     }

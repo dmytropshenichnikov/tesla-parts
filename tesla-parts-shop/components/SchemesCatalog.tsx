@@ -262,7 +262,6 @@ export const SchemesCatalog: React.FC = () => {
   const hasFlatSections = (activeModelObj?.flat_count || 0) > 0;
   const availableGenerationsRaw =
     activeModelObj &&
-    !activeModelObj.is_accessory &&
     ((!activeModelObj.pinned_generation && activeModelObj.generations.length > 1) ||
       hasFlatSections)
       ? [...activeModelObj.generations, ...(hasFlatSections ? [FLAT_GENERATION] : [])]
@@ -922,9 +921,7 @@ export const SchemesCatalog: React.FC = () => {
               >
                 <Car size={16} className="text-tesla-red flex-shrink-0" />
                 <span className="font-montserrat font-bold text-sm text-gray-900 group-hover:text-tesla-red transition-colors">
-                  {activeModelObj && activeModelObj.is_accessory
-                    ? activeModelObj.category
-                    : `Tesla ${selectedModel}`}
+                  {`Tesla ${selectedModel}`}
                 </span>
                 <ChevronRight
                   size={14}

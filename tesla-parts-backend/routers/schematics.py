@@ -1891,14 +1891,6 @@ def get_schematic_filters(session: Session = Depends(get_session)):
 
 # Покоління за замовчуванням для категорії, під якою ще немає жодної схеми.
 DEFAULT_GENERATION = "Classic"
-# Категорії-аксесуари не прив'язані до конкретного авто.
-ACCESSORY_GENERATION = "Універсальні"
-ACCESSORY_KEYWORDS = ("аксесуар", "аксессуар", "accessor")
-
-
-def _is_accessory_category(name: str) -> bool:
-    low = (name or "").strip().lower()
-    return any(keyword in low for keyword in ACCESSORY_KEYWORDS)
 
 
 def _base_category_name(name: str, all_names: List[str]) -> Optional[str]:
@@ -2028,7 +2020,8 @@ def get_schematic_model_options(session: Session = Depends(get_session)):
             continue
         if model.show_in_schematics is False:
             continue
-        is_accessory = _is_accessory_category(name)
+        # Одне правило для всіх категорій (і для аксесуарів): кореневі
+        # підкатегорії з роками в code - покоління, без років - розділи.
         gen_nodes = _epc_generation_nodes(session, model)
 
         def _bound_count() -> int:
@@ -2044,24 +2037,6 @@ def get_schematic_model_options(session: Session = Depends(get_session)):
                     Schematic.schematic_node_id.in_(node_ids)
                 )
             ).one() or 0
-
-        if is_accessory:
-            option = {
-                "category": name,
-                "category_id": model.id,
-                "image": model.image,
-                "model": name,
-                "generation": ACCESSORY_GENERATION,
-                "generations": [ACCESSORY_GENERATION],
-                "pinned_generation": True,
-                "is_accessory": True,
-                "generation_nodes": [],
-                "flat_count": None,
-                "show_in_schematics": model.show_in_schematics,
-            }
-            option["schematics_count"] = _bound_count()
-            options.append(option)
-            continue
 
         if gen_nodes:
             # Одне покоління - один раз: вузли «Classic» (code «2017-2023»)
