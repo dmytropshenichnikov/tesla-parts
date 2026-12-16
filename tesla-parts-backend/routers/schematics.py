@@ -1581,6 +1581,7 @@ def get_subsystem_info(
     model: Optional[str] = None,
     section: Optional[str] = None,
     subsystem: Optional[str] = None,
+    generation: Optional[str] = None,
     session: Session = Depends(get_session)
 ):
     """Товари підсистеми дерева схем - через хотспоти її схем (product_id).
@@ -1617,6 +1618,20 @@ def get_subsystem_info(
             candidates = [
                 n for n in candidates
                 if n.parent_id and _norm_key(by_id[n.parent_id].name) == _norm_key(section)
+            ]
+        if generation:
+            # Однойменні підсистеми є в кількох поколіннях: лишаємо вузол саме
+            # цього покоління (корінь гілки), інакше товари бралися з чужого.
+            def _root(node):
+                guard = 0
+                while node.parent_id and node.parent_id in by_id and guard < 20:
+                    node = by_id[node.parent_id]
+                    guard += 1
+                return node
+            wanted = _generation_canonical(generation)
+            candidates = [
+                n for n in candidates
+                if _generation_canonical(_root(n).name, _root(n).code) == wanted
             ]
         for candidate in candidates:
             # Одноіменні підсистеми в різних поколіннях: беремо ту, що має схеми.

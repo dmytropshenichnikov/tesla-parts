@@ -529,9 +529,16 @@ export const SchemesCatalog: React.FC = () => {
 
     let cancelled = false;
     (async () => {
+      // Однойменні підсистеми є в кількох поколіннях - уточнюємо покоління й розділ.
+      const generation =
+        selectedGen && selectedGen !== ALL_GENERATIONS && selectedGen !== FLAT_GENERATION
+          ? selectedGen
+          : undefined;
       const info = await api.getSubcategoryForSubsystem({
         model: selectedModel,
         subsystem: selectedSubsystem,
+        generation,
+        section: selectedSection || undefined,
       });
       if (cancelled) return;
       // Товарна зв'язка: товари показують точки схем цієї підсистеми,
@@ -562,7 +569,7 @@ export const SchemesCatalog: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedModel, selectedSubsystem]);
+  }, [selectedModel, selectedSubsystem, selectedGen, selectedSection]);
 
   // Вантажимо схеми, коли обрано авто. Виняток - пошук за парт-номером:
   // він має працювати й без вибору моделі (шукаємо по всьому каталогу схем).

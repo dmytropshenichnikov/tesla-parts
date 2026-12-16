@@ -614,10 +614,14 @@ export const api = {
   getSubcategoryForSubsystem: async (params: {
     model?: string;
     subsystem?: string;
+    generation?: string;
+    section?: string;
   }): Promise<{ subcategory_id: number | null; subcategory_name?: string; schematic_node_id?: number | null; product_ids?: string[]; products?: Product[] }> => {
     if (!params.subsystem) return { subcategory_id: null };
     const searchParams = new URLSearchParams();
     if (params.model) searchParams.append('model', params.model);
+    if (params.generation) searchParams.append('generation', params.generation);
+    if (params.section) searchParams.append('section', params.section);
     searchParams.append('subsystem', params.subsystem);
     try {
       const res = await apiFetch(`/schematics/subsystem-info?${searchParams.toString()}`);
