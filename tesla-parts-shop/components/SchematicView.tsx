@@ -439,6 +439,7 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
       .getSchematicLevelData({
         model: schematic.model,
         generation: contextGen || undefined,
+        generation_node_id: schematic.menu_path?.generation_node_id ?? null,
       })
       .then((data) => {
         if (cancelled) return;
@@ -491,7 +492,11 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
     }
     let cancelled = false;
     api
-      .getSchematics({ model: schematic.model, generation: contextGen })
+      .getSchematics({
+        model: schematic.model,
+        generation: contextGen,
+        node_id: schematic.menu_path?.generation_node_id ?? null,
+      })
       .then((list) => {
         if (!cancelled) {
           setOwnGenSubsystems(
@@ -507,7 +512,7 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [schematic?.model, contextGen]);
+  }, [schematic?.model, contextGen, schematic?.menu_path?.generation_node_id]);
 
   // Схемі без жодної точки підтягуємо товари її підсистеми - інакше на сторінці
   // лишається лише картинка креслення без жодного способу перейти до деталей.
@@ -520,6 +525,7 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
       .getSubcategoryForSubsystem({
         model: schematic.model,
         subsystem: schematic.subsystem,
+        node_id: schematic.menu_path?.subsystem_node_id ?? null,
       })
       .then((res) => {
         if (!cancelled) setSubsystemProducts(res.products || []);
@@ -775,7 +781,14 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
   // Каталог очікує короткий ключ покоління («Palladium»), а повна мітка
   // («Palladium 2021-2025») їм не розпізнається і вибір покоління скидається
   // на кроці 2 - тому всі сегменти крошок і посилання назад ідуть через ключ.
-  const shopQuery = `model=${encodeURIComponent(schematic.model)}&generation=${encodeURIComponent(catalogGenerationKey(contextGen || schematic.generation, schematic.model))}`;
+  // Id вузлів гілки схеми: однойменні покоління/розділи (два «Classic» після
+  // перенесення) не плутаються. Покоління з контексту, відмінне від свого, - без id.
+  const menuPath = schematic.menu_path || null;
+  const genIdQuery =
+    menuPath?.generation_node_id && !showBaseSchemeNote
+      ? `&gen_id=${menuPath.generation_node_id}`
+      : '';
+  const shopQuery = `model=${encodeURIComponent(schematic.model)}&generation=${encodeURIComponent(catalogGenerationKey(contextGen || schematic.generation, schematic.model))}${genIdQuery}`;
   // Фіксовані шляхи повернення: підсистеми розділу (крок, де обирають вузол) та
   // всі схеми розділу. Обидва не залежать від історії браузера.
   const pathIds = schematic.node_path_ids || [];
