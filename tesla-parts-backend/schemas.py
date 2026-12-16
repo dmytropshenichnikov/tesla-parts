@@ -452,6 +452,9 @@ class SchematicBase(BaseModel):
     # Причина відриву від дерева схем (unassigned / dangling_node /
     # dangling_model / broken_path); None - прив'язка жива. Адитивне поле.
     orphan_reason: str | None = None
+    # Повний шлях вузлів дерева схем (без покоління), зверху вниз.
+    node_path: List[str] = []
+    node_path_ids: List[int] = []
 
     @field_validator("rotation_deg", mode="before")
     @classmethod

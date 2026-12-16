@@ -966,6 +966,10 @@ def list_schematics(
                 Schematic.schematic_node_id.in_(_subtree_ids_of(session, linked_sections)),
             )
         query = query.where(section_condition)
+    if node_id is not None:
+        desc_ids = _subtree_ids_of(session, [node_id])
+        if desc_ids:
+            query = query.where(Schematic.schematic_node_id.in_(desc_ids))
     if subsystem:
         subsystem_value = subsystem.strip()
         subsystem_condition = func.trim(Schematic.subsystem) == subsystem_value
@@ -1010,7 +1014,10 @@ def list_schematics(
         target_model and _catalog_generation_nodes(session, target_model)
     )
     results = []
+    effective_ids = _epc_effective_node_ids(session, schematics)
     for s in schematics:
+        _eff_node = subs_by_id.get(effective_ids.get(s.id)) if effective_ids.get(s.id) else None
+        _path_nodes = _epc_path_top_down(_eff_node, subs_by_id)
         count = session.exec(
             select(func.count(SchematicHotspot.id)).where(SchematicHotspot.schematic_id == s.id)
         ).first() or 0
@@ -1025,6 +1032,8 @@ def list_schematics(
                 ),
                 section=s.section,
                 subsystem=s.subsystem,
+                node_path=[n.name for n in _path_nodes],
+                node_path_ids=[n.id for n in _path_nodes],
                 image_url=s.image_url,
                 sort_order=s.sort_order,
                 rotation_deg=(s.rotation_deg or 0),
@@ -1428,12 +1437,76 @@ def get_schematic_sections(
                     ).all()
                 )
 
+    # Повне дерево шляху (довільна глибина): відділ під поколінням → ... → листок.
+    # Кожен вузол має id/name/count/image/photo_placement/children; фронт будує
+    # покроковий вибір і хлібні крихти без припущення про 2 рівні.
+    eff_ids_all = _epc_effective_node_ids(session, schematics)
+    by_id_nodes = {n.id: n for n in all_subs}
+    api_children = _epc_children_map(all_subs)
+    tree_by_id: dict = {}
+    tree_nodes: list = []
+
+    def _tree_node(node: SchematicNode) -> dict:
+        entry = tree_by_id.get(node.id)
+        if entry is None:
+            entry = {
+                "id": node.id,
+                "name": (node.name or "Інше").strip(),
+                "count": 0,
+                "image": getattr(node, "image", None) or None,
+                "photo_placement": getattr(node, "photo_placement", None) or "left",
+                "sort_order": getattr(node, "sort_order", 0) or 0,
+                "children": [],
+            }
+            tree_by_id[node.id] = entry
+        return entry
+
+    for schematic in schematics:
+        eff_id = eff_ids_all.get(schematic.id)
+        path_nodes = _epc_path_top_down(by_id_nodes.get(eff_id) if eff_id else None, by_id_nodes)
+        if not path_nodes:
+            continue
+        parent_list = tree_nodes
+        for node in path_nodes:
+            entry = _tree_node(node)
+            entry["count"] += 1
+            if entry not in parent_list:
+                parent_list.append(entry)
+            parent_list = entry["children"]
+
+    def _sort_tree(nodes: list) -> list:
+        nodes.sort(key=lambda n: (n.get("sort_order", 0), -n.get("count", 0), n.get("name", "")))
+        for n in nodes:
+            _sort_tree(n["children"])
+        return nodes
+
+    tree = _sort_tree(tree_nodes)
+
     return {
         "sections": sections,
+        "tree": tree,
         "total": len(schematics),
         "model_schematics": model_schematics,
         "generation_schematics": generation_schematics,
     }
+
+
+def _epc_path_top_down(node: Optional[SchematicNode], by_id: dict) -> List[SchematicNode]:
+    """Ланцюг вузлів від кореня до листка, без вузла покоління."""
+    if node is None:
+        return []
+    chain = _epc_node_chain(node, by_id)
+    filtered = [n for n in chain if not _is_generation_subcategory(n)]
+    return list(reversed(filtered))
+
+
+def _epc_node_path_for_schematic(
+    schematic: Schematic, subs_by_id: dict, children: Optional[dict] = None
+) -> List[SchematicNode]:
+    node = subs_by_id.get(schematic.schematic_node_id) if schematic.schematic_node_id else None
+    if node is None:
+        node = _epc_node_by_text_path(schematic, [], children or {})
+    return _epc_path_top_down(node, subs_by_id)
 
 
 def _subcategory_chain(subcategory: Subcategory, by_id: dict) -> List[Subcategory]:
@@ -2366,6 +2439,10 @@ def get_schematic(schematic_id: int, session: Session = Depends(get_session)):
     _has_generations = bool(
         _effective_model and _catalog_generation_nodes(session, _effective_model)
     )
+    _node_path = _epc_path_top_down(
+        _subs_by_id.get(schematic.schematic_node_id) if schematic.schematic_node_id else None,
+        _subs_by_id,
+    )
     return SchematicRead(
         id=schematic.id,
         title=schematic.title,
@@ -2375,6 +2452,8 @@ def get_schematic(schematic_id: int, session: Session = Depends(get_session)):
         generation=_display_generation_name(schematic, _subs_by_id, _has_generations),
         section=schematic.section,
         subsystem=schematic.subsystem,
+        node_path=[n.name for n in _node_path],
+        node_path_ids=[n.id for n in _node_path],
         image_url=schematic.image_url,
         sort_order=schematic.sort_order,
         rotation_deg=(schematic.rotation_deg or 0),
