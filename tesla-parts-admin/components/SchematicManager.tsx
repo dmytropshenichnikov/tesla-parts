@@ -2679,9 +2679,13 @@ export const SchematicManager: React.FC = () => {
     );
     const parentOf = (n: SchematicTreeNode) => (n.parent_id ? byId.get(n.parent_id) : undefined);
     if (filterSubsystem) {
-      const hit = (model.nodes || []).find(
-        (n) => n.name === filterSubsystem && parentOf(n)?.name === filterSection
-      );
+      // Однакові розділ і підсистема є в кількох поколіннях - звіряємо й покоління.
+      const hit = (model.nodes || []).find((n) => {
+        const section = parentOf(n);
+        if (n.name !== filterSubsystem || section?.name !== filterSection) return false;
+        const generation = parentOf(section);
+        return !filterGeneration || !generation || generation.name === filterGeneration;
+      });
       if (hit) return hit.id;
     }
     if (filterSection) {
