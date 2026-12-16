@@ -230,6 +230,15 @@ const pluralPoints = (n: number) => {
   return `${n} точок`;
 };
 
+/** «1 покоління / 2 покоління / 5 поколінь», «1 розділ / 2 розділи / 5 розділів» */
+const pluralWord = (n: number, one: string, few: string, many: string) => {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${n} ${one}`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} ${few}`;
+  return `${n} ${many}`;
+};
+
 export const SchematicManager: React.FC = () => {
   const [schematics, setSchematics] = useState<SchematicSummary[]>([]);
   // Перетягування карток схем — порядок як у каталозі
@@ -896,7 +905,25 @@ export const SchematicManager: React.FC = () => {
     });
   };
 
-  const activeFilterOption = modelOptions.find((o) => o.category === filterModel) || null;
+  // Підпис моделі в списку: справжні покоління (вузли з роками), а якщо їх
+  // немає (аксесуари) - кількість розділів, без службового «Універсальні».
+  const modelStructureLabel = (option: SchematicModelOption): string => {
+    const generations = option.is_accessory
+      ? []
+      : mergedGenerationOptions(option).filter(
+          (item) => item.subcategory_id != null || item.node_id != null
+        );
+    if (generations.length > 0) {
+      return pluralWord(generations.length, 'покоління', 'покоління', 'поколінь');
+    }
+    const treeModel =
+      schematicTreeModels.find((m) => m.id === option.category_id) ||
+      schematicTreeModels.find((m) => m.name === option.category);
+    const sections = (treeModel?.nodes || []).filter((n) => !n.parent_id).length;
+    return pluralWord(sections, 'розділ', 'розділи', 'розділів');
+  };
+
+  const activeFilterOption =modelOptions.find((o) => o.category === filterModel) || null;
   const filterGenerationOptions =
     activeFilterOption && !activeFilterOption.is_accessory
       ? mergedGenerationOptions(activeFilterOption)
@@ -4512,7 +4539,7 @@ export const SchematicManager: React.FC = () => {
                     )}
                     <span className="font-semibold text-lg">{o.category}</span>
                     <span className="text-xs text-gray-500 bg-gray-200 px-2 py-1 rounded-full">
-                      {mergedGenerationOptions(o).length} поколінь
+                      {modelStructureLabel(o)}
                     </span>
                     <span className="text-xs text-gray-500 bg-gray-200 px-2 py-1 rounded-full">
                       ({o.schematics_count || 0} схем всього)
