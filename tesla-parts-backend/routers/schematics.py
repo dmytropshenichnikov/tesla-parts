@@ -416,65 +416,13 @@ def _epc_subtree_ids(node_id: int, children: dict) -> List[int]:
     return result
 
 
-def _epc_node_by_text_path(schematic, models: List[SchematicModel], children: dict) -> Optional[SchematicNode]:
-    """Вузол дерева схем за текстовим шляхом схеми (fallback без явної прив'язки)."""
-    model_key = _norm_key(schematic.model)
-    model = next((m for m in models if _norm_key(m.name) == model_key), None)
-    if model is None:
-        names = [m.name for m in models if m.name]
-        base = _base_category_name((schematic.model or "").strip(), names)
-        if base:
-            model = next((m for m in models if _norm_key(m.name) == _norm_key(base)), None)
-    if model is None:
-        return None
-    roots = [n for n in children.get(None, []) if n.model_id == model.id]
-    generation_key = _generation_key(schematic.generation)
-    gen_node = None
-    if generation_key and not _is_flat_generation_request(schematic.generation):
-        gens = [n for n in roots if _is_generation_subcategory(n)]
-        gen_node = next(
-            (
-                n for n in gens
-                if _generation_key(n.name) == generation_key
-                or _norm_key(n.name) == generation_key
-                or _norm_key(_generation_label(n)) == generation_key
-            ),
-            None,
-        )
-        if gen_node is None and _is_base_generation(schematic.generation) and gens:
-            gen_node = sorted(gens, key=lambda n: (_year_range_start(n.code) or 0, n.id or 0))[0]
-    section_name = (schematic.section or "").strip()
-    if not section_name:
-        return gen_node
-    parent_id = gen_node.id if gen_node else None
-    section = next(
-        (n for n in children.get(parent_id, []) if _norm_key(n.name) == _norm_key(section_name)),
-        None,
-    )
-    if section is None and gen_node is not None:
-        section = next(
-            (n for n in roots if not _is_generation_subcategory(n) and _norm_key(n.name) == _norm_key(section_name)),
-            None,
-        )
-    if section is None:
-        return None
-    subsystem_name = (schematic.subsystem or "").strip()
-    if subsystem_name:
-        sub = next(
-            (n for n in children.get(section.id, []) if _norm_key(n.name) == _norm_key(subsystem_name)),
-            None,
-        )
-        if sub is not None:
-            return sub
-    return section
-
-
 def _epc_effective_node_ids(session: Session, schematics=None) -> dict:
-    """schematic_id -> id вузла дерева схем: явна прив'язка, далі шлях текстом."""
-    models = _epc_models(session)
-    nodes = _epc_all_nodes(session)
-    by_id = {n.id: n for n in nodes}
-    children = _epc_children_map(nodes)
+    """schematic_id -> id вузла дерева схем, лише за явною прив'язкою.
+
+    Схема без прив'язки (видалена підкатегорія) не шукається за текстом шляху:
+    вона живе у «Без прив'язки» і на сайті не показується.
+    """
+    by_id = {n.id: n for n in _epc_all_nodes(session)}
     if schematics is None:
         schematics = session.exec(select(Schematic)).all()
     result: dict = {}
@@ -483,10 +431,6 @@ def _epc_effective_node_ids(session: Session, schematics=None) -> dict:
             continue
         if schematic.schematic_node_id and schematic.schematic_node_id in by_id:
             result[schematic.id] = schematic.schematic_node_id
-            continue
-        node = _epc_node_by_text_path(schematic, models, children)
-        if node is not None and node.id is not None:
-            result[schematic.id] = node.id
     return result
 
 
@@ -545,7 +489,7 @@ def _strict_generation_schematic_ids(session: Session, model, generation):
             return epc_model is not None and node.model_id == epc_model.id
         if schematic.schematic_model_id is not None:
             return schematic.schematic_model_id == (epc_model.id if epc_model else None)
-        return _norm_key(schematic.model) == model_key
+        return False  # без прив'язки - лише у «Без прив'язки», не в меню моделі
 
     def placement_key(schematic) -> str:
         node = effective_node(schematic)
@@ -930,7 +874,11 @@ def list_schematics(
     # схем без прив'язки сюди потрапляють висячі вузли/моделі та обірвані
     # ланцюжки батьків (втрачений шлях категорії/підкатегорії).
 
-    if target_model and generation is not None and generation not in ("Всі покоління", "all", "Усі покоління"):
+    if target_model and _is_flat_generation_request(generation):
+        # «Без покоління»: схеми, чий вузол у цій моделі поза вузлами поколінь (за id).
+        flat_ids = _strict_generation_schematic_ids(session, target_model, FLAT_GENERATION_SENTINEL)
+        query = query.where(Schematic.id.in_(flat_ids or [-1]))
+    elif target_model and generation is not None and generation not in ("Всі покоління", "all", "Усі покоління"):
         # Строго за моделлю й поколінням з БД: Highland - лише Highland,
         # Classic - лише Classic. Поняття «базові схеми» прибране, злитих
         # наборів немає. own_only лишається прийнятим для старих клієнтів,
@@ -1007,6 +955,9 @@ def list_schematics(
                 orphan_reasons[s.id] = reason
                 kept.append(s)
         schematics = kept
+    elif target_model and not q:
+        # Список моделі (меню сайту, перегляд в адмінці) - лише прив'язані схеми.
+        schematics = [s for s in schematics if _orphan_reason(s, subs_by_id, models_by_id) is None]
     target_has_generations = bool(
         target_model and _catalog_generation_nodes(session, target_model)
     )
@@ -1164,7 +1115,10 @@ def get_schematic_sections(
     ]
 
     target_model: Optional[str] = None
-    query = select(Schematic)
+    # Меню сайту: схема без прив'язки не показується (вона у «Без прив'язки» адмінки).
+    query = select(Schematic).where(
+        or_(Schematic.schematic_node_id.is_not(None), Schematic.schematic_model_id.is_not(None))
+    )
     scope_gen = _scope_node(session, generation_node_id)
     if scope_gen is not None:
         # Покоління обране в меню за id: розділи лише з його піддерева.
@@ -1184,6 +1138,12 @@ def get_schematic_sections(
             query.where(_bound_in_subtree_condition(session, scope_gen)).order_by(
                 Schematic.sort_order, Schematic.id
             )
+        ).all()
+    elif target_model and _is_flat_generation_request(generation):
+        # «Без покоління»: схеми, чий вузол у цій моделі поза вузлами поколінь (за id).
+        flat_ids = _strict_generation_schematic_ids(session, target_model, FLAT_GENERATION_SENTINEL)
+        schematics = session.exec(
+            query.where(Schematic.id.in_(flat_ids or [-1])).order_by(Schematic.sort_order, Schematic.id)
         ).all()
     elif target_model and generation is not None and generation not in (
         "Всі покоління",
@@ -1460,7 +1420,10 @@ def get_schematic_sections(
 
     for schematic in schematics:
         eff_id = eff_ids_all.get(schematic.id)
-        path_nodes = _epc_path_top_down(by_id_nodes.get(eff_id) if eff_id else None, by_id_nodes)
+        eff_node = by_id_nodes.get(eff_id) if eff_id else None
+        if eff_node is not None and epc_model is not None and eff_node.model_id != epc_model.id:
+            continue  # вузол іншої моделі в меню цієї моделі не тягнемо
+        path_nodes = _epc_path_top_down(eff_node, by_id_nodes)
         if not path_nodes:
             continue
         parent_list = tree_nodes
@@ -1501,8 +1464,6 @@ def _epc_node_path_for_schematic(
     schematic: Schematic, subs_by_id: dict, children: Optional[dict] = None
 ) -> List[SchematicNode]:
     node = subs_by_id.get(schematic.schematic_node_id) if schematic.schematic_node_id else None
-    if node is None:
-        node = _epc_node_by_text_path(schematic, [], children or {})
     return _epc_path_top_down(node, subs_by_id)
 
 
@@ -1680,11 +1641,12 @@ def get_schematics_for_subcategory(
     nodes = _epc_all_nodes(session)
     by_id = {item.id: item for item in nodes}
     models_by_id = {m.id: m for m in _epc_models(session)}
-    children_map = _epc_children_map(nodes)
     results = []
     for item in rows:
         item_node = by_id.get(item.schematic_node_id)
-        eff_node = item_node or _epc_node_by_text_path(item, list(models_by_id.values()), children_map)
+        if item_node is None and item.schematic_model_id is None:
+            continue  # без прив'язки схема на сайті не показується
+        eff_node = item_node
         eff_model_obj = models_by_id.get(eff_node.model_id) if eff_node is not None else None
         eff_model_name = (
             (eff_model_obj.name or "").strip() if eff_model_obj is not None
@@ -2076,8 +2038,8 @@ def _base_category_name(name: str, all_names: List[str]) -> Optional[str]:
     Беріться найдовший збіг, щоб «Model 3 Highland» не злипалося з «Model».
     """
     low = (name or "").strip().lower()
-    if not low:
-        return None
+    if not low or any((n or "").strip().lower() == low for n in all_names):
+        return None  # сама є моделлю (категорією) - не варіант іншої
     base: Optional[str] = None
     for candidate in all_names:
         cand = (candidate or "").strip()

@@ -3,7 +3,7 @@
 Схема тримається за catalog_subcategory_id (або за моделлю - schematic_model_id).
 """
 import logging
-from typing import Dict, List, Optional
+from typing import Dict
 
 from sqlalchemy import text
 
@@ -18,18 +18,6 @@ def _is_generation(sub: dict) -> bool:
     """Те саме правило, що й у меню схем (routers/schematics.py)."""
     from routers.schematics import _is_generation_code
     return sub["parent_id"] is None and _is_generation_code(sub.get("code"))
-
-
-def _base_category_name(name: str, all_names: List[str]) -> Optional[str]:
-    low = (name or "").strip().lower()
-    base = None
-    for candidate in all_names:
-        cand = (candidate or "").strip()
-        if not cand or cand.lower() == low:
-            continue
-        if low.startswith(cand.lower() + " ") and (base is None or len(cand) > len(base)):
-            base = cand
-    return base
 
 
 def sync_schematic_tree(conn) -> Dict[str, int]:
@@ -52,16 +40,22 @@ def sync_schematic_tree(conn) -> Dict[str, int]:
     # версії: разом із прив'язкою перенести фото дерева в schematic_image.
     tree_is_catalog = not conn.execute(text(
         "SELECT count(*) FROM schematic_models WHERE from_catalog IS NOT TRUE")).scalar()
-    if legacy or not tree_is_catalog:
-        link_schematics(conn, apply=True, copy_photos=not tree_is_catalog)
+    if not tree_is_catalog:
+        link_schematics(conn, apply=True, copy_photos=True)
+    elif legacy:
+        # Дерево вже = каталог: id вузла і є id підкатегорії. Вузла більше немає
+        # (підкатегорію видалили) - схема лишається без прив'язки, без пошуку за назвою.
+        conn.execute(text(
+            "UPDATE schematic SET catalog_subcategory_id = schematic_node_id "
+            "WHERE catalog_subcategory_id IS NULL AND schematic_node_id IN (SELECT id FROM subcategory)"))
 
     cats = [dict(r._mapping) for r in conn.execute(text(
         "SELECT id, name, image, schematic_image, sort_order, show_in_schematics FROM category ORDER BY id"))]
     subs = {r.id: dict(r._mapping) for r in conn.execute(text(
         "SELECT id, name, code, image, schematic_image, parent_id, category_id, sort_order FROM subcategory"))}
-    cat_names = [c["name"] for c in cats if c["name"]]
-    model_cats = {c["id"]: c for c in cats
-                  if (c["name"] or "").strip() and not _base_category_name(c["name"], cat_names)}
+    # Кожна категорія каталогу - модель схем: покоління задає «Код» з роками, а не
+    # назва («Model S Plaid» - окрема модель, не варіант «Model S»).
+    model_cats = {c["id"]: c for c in cats if (c["name"] or "").strip()}
     nodes = {sid: s for sid, s in subs.items() if s["category_id"] in model_cats}
 
     # Схеми прямо на моделі тримаються за id категорії. Лише при переході з
