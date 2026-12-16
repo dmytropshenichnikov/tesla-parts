@@ -3994,20 +3994,31 @@ export const SchematicManager: React.FC = () => {
                   !(o as any).schematic_model_id &&
                   !(o as any).subcategory_id;
                 return (
-                  <button
-                    key={o.id}
-                    type="button"
-                    data-testid={`epc-orphan-${o.id}`}
-                    onClick={() => void handleEdit(o.id)}
-                    className="text-left text-amber-800 hover:text-amber-600 underline-offset-2 hover:underline"
-                    title="Відкрити схему"
-                  >
-                    {o.title || `Схема #${o.id}`}
-                    <span className="text-amber-600">
-                      {' '}
-                      - {hasLostPath ? 'не має шляху до каталогу' : 'без прив’язки до каталогу'}
-                    </span>
-                  </button>
+                  <span key={o.id} className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      data-testid={`epc-orphan-${o.id}`}
+                      onClick={() => void handleEdit(o.id)}
+                      className="text-left text-amber-800 hover:text-amber-600 underline-offset-2 hover:underline"
+                      title="Відкрити схему"
+                    >
+                      {o.title || `Схема #${o.id}`}
+                      <span className="text-amber-600">
+                        {' '}
+                        - {hasLostPath ? 'не має шляху до каталогу' : 'без прив’язки до каталогу'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`epc-orphan-delete-${o.id}`}
+                      onClick={() => void handleDelete(o.id)}
+                      className="p-1 text-amber-500 hover:text-red-600 rounded hover:bg-red-50 transition-colors"
+                      title="Видалити схему"
+                      aria-label={`Видалити схему ${o.title || `#${o.id}`}`}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </span>
                 );
               })}
             </div>

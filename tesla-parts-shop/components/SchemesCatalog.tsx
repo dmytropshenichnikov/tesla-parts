@@ -266,6 +266,11 @@ export const SchemesCatalog: React.FC = () => {
       goToStep({ path: selectedPathIds.slice(0, -1).join(','), nodeall: null, section: null, subsystem: null }, true);
       return;
     }
+    // Розділ моделі без покоління обирається на кроці 2 - «Назад» веде туди ж.
+    if (selectedGen === FLAT_GENERATION) {
+      goToStep({ generation: null, gen_id: null, path: null, nodeall: null, section: null, subsystem: null, all: null }, true);
+      return;
+    }
     if (selectedPathIds.length === 1 || legacyPathNames.length > 0) {
       goToStep({ path: null, nodeall: null, section: null, subsystem: null, all: null }, true);
       return;
@@ -352,11 +357,14 @@ export const SchemesCatalog: React.FC = () => {
     availableGenerations.length === 0
       ? []
       : generationNodes.length > 0 && generationNodes.every((node) => node.node_id)
-        ? [
-            ...generationNodes.map((node) => ({ key: `n${node.node_id}`, name: node.name, node })),
-            ...(hasFlatSections ? [{ key: FLAT_GENERATION, name: FLAT_GENERATION }] : []),
-          ]
-        : availableGenerations.map((gen) => ({ key: gen, name: gen }));
+        ? generationNodes.map((node) => ({ key: `n${node.node_id}`, name: node.name, node }))
+        : availableGenerations
+            .filter((gen) => gen !== FLAT_GENERATION)
+            .map((gen) => ({ key: gen, name: gen }));
+  // Розділи прямо в моделі (не в поколінні) - на кроці 2 окремими картками поруч
+  // із поколіннями, як в адмінці. Окремої ступені «Без покоління» немає.
+  const [flatTree, setFlatTree] = useState<SchematicTreeNode[]>([]);
+  const isFlatSelected = selectedGen === FLAT_GENERATION;
 
   // Garage state
   const [isGarageOpen, setIsGarageOpen] = useState(false);
@@ -474,7 +482,11 @@ export const SchemesCatalog: React.FC = () => {
             exactGen ||
             nodeGen?.name ||
             keyGen ||
-            (genParam === FLAT_GENERATION && (option.flat_count || 0) > 0
+            // Розділ моделі без покоління: «__flat__» або порожнє покоління з
+            // посилань сторінки схеми (крихти Model X) разом з обраним розділом.
+            ((genParam === FLAT_GENERATION || (!genParam && !genIdParam)) &&
+            (option.flat_count || 0) > 0 &&
+            Boolean(searchParams.get('path'))
               ? FLAT_GENERATION
               : ALL_GENERATIONS)
         );
@@ -593,6 +605,30 @@ export const SchemesCatalog: React.FC = () => {
       cancelled = true;
     };
   }, [selectedModel, selectedGen, selectedGenId]);
+
+  // Розділи моделі без покоління - для карток на кроці 2 (поруч із поколіннями).
+  useEffect(() => {
+    if (!selectedModel || !hasFlatSections) {
+      setFlatTree([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getSchematicLevelData({
+        model: selectedModel,
+        generation: FLAT_GENERATION,
+        own_only: !isBaseGeneration(FLAT_GENERATION),
+      })
+      .then((data) => {
+        if (!cancelled) setFlatTree(data.tree || []);
+      })
+      .catch(() => {
+        if (!cancelled) setFlatTree([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedModel, hasFlatSections]);
 
   // Які вузли мають власну схему обраного покоління (Highland, Juniper).
   // Без цього людина бачила «Highland» в іконці й базову схему за кліком -
@@ -811,7 +847,9 @@ export const SchemesCatalog: React.FC = () => {
     if (!gen || gen === ALL_GENERATIONS) return gen;
     return generationNode(gen)?.label || (gen === "Стандартна" ? "Classic" : gen);
   };
-  const sectionStepNumber = availableGenerations.length > 0 ? 3 : 2;
+  // Розділ моделі без покоління обрано вже на кроці 2 - далі нумерація з 3.
+  const sectionStepNumber =
+    availableGenerations.length > 0 ? (isFlatSelected ? 2 : 3) : 2;
   const subsystemStepNumber = sectionStepNumber + 1;
 
   return (
@@ -1141,25 +1179,55 @@ export const SchemesCatalog: React.FC = () => {
       {availableGenerations.length > 0 && (
         <div className="mb-8">
           <div className="text-sm font-semibold text-gray-500 font-manrope mb-3">
-            2. Оберіть покоління
+            {generationChoices.length === 0
+              ? '2. Оберіть розділ'
+              : flatTree.length > 0
+                ? '2. Оберіть покоління або розділ'
+                : '2. Оберіть покоління'}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-            {generationChoices.map(({ key: genKey, name: gen, node: choiceNode }) => {
-              const isSelected = choiceNode?.node_id
-                ? selectedGenId
-                  ? selectedGenId === choiceNode.node_id
-                  : selectedGen === gen
-                : selectedGen === gen;
-              const genNode = choiceNode || generationNode(gen);
-              const isFlat = gen === FLAT_GENERATION;
+            {[
+              ...generationChoices.map(({ key: genKey, name: gen, node: choiceNode }) => {
+                const genNode = choiceNode || generationNode(gen);
+                return {
+                  key: genKey,
+                  isSelected: choiceNode?.node_id
+                    ? selectedGenId
+                      ? selectedGenId === choiceNode.node_id
+                      : selectedGen === gen
+                    : selectedGen === gen,
+                  photo: genNode?.image,
+                  count: genNode?.count || 0,
+                  title: genNode?.name || generationLabel(gen),
+                  years: (genNode?.code || '').trim(),
+                  select: {
+                    generation: gen,
+                    gen_id: choiceNode?.node_id ? String(choiceNode.node_id) : null,
+                    path: null as string | null,
+                  },
+                };
+              }),
+              // Розділи прямо в моделі - картками поруч із поколіннями, як в адмінці.
+              ...flatTree
+                .filter((node) => !isFallbackSubsystem(node.name))
+                .map((node) => ({
+                  key: `flat-${node.id}`,
+                  isSelected: isFlatSelected && selectedPathIds[0] === node.id,
+                  photo: node.image,
+                  count: node.count || 0,
+                  title: node.name,
+                  years: '',
+                  select: {
+                    generation: FLAT_GENERATION,
+                    gen_id: null as string | null,
+                    path: String(node.id) as string | null,
+                  },
+                })),
+            ].map(({ key: genKey, isSelected, photo, count, title, years, select }) => {
               // Як картка підкатегорії в каталозі: фото повністю (object-contain),
-              // назва, роки й кількість схем. «Без покоління» - фото моделі.
-              const photo = isFlat ? activeModelObj?.image : genNode?.image;
+              // назва, роки й кількість схем.
               const cardImage = photo ? mediaUrl(photo) : '';
               const thumb = cardImage ? thumbUrl(cardImage) : '';
-              const count = (isFlat ? activeModelObj?.flat_count : genNode?.count) || 0;
-              const title = isFlat ? generationLabel(gen) : genNode?.name || generationLabel(gen);
-              const years = isFlat ? '' : (genNode?.code || '').trim();
               return (
                 <button
                   key={genKey}
@@ -1171,9 +1239,7 @@ export const SchemesCatalog: React.FC = () => {
                     isSelected
                       ? goToStep({ generation: null, gen_id: null, path: null, nodeall: null, section: null, subsystem: null, all: null })
                       : goToStep({
-                          generation: gen,
-                          gen_id: choiceNode?.node_id ? String(choiceNode.node_id) : null,
-                          path: null,
+                          ...select,
                           nodeall: null,
                           section: null,
                           subsystem: null,
@@ -1240,7 +1306,9 @@ export const SchemesCatalog: React.FC = () => {
           </div>
           {needsGeneration && (
             <p className="mt-3 text-xs sm:text-sm text-gray-500 font-manrope">
-              Оберіть рік випуску - покажемо схеми саме цього покоління.
+              {flatTree.length > 0
+                ? 'Оберіть рік випуску або спільний розділ моделі.'
+                : 'Оберіть рік випуску - покажемо схеми саме цього покоління.'}
             </p>
           )}
         </div>
