@@ -1120,6 +1120,15 @@ def get_schematic_sections(
         or_(Schematic.schematic_node_id.is_not(None), Schematic.schematic_model_id.is_not(None))
     )
     scope_gen = _scope_node(session, generation_node_id)
+    if scope_gen is None and model and not generation:
+        # Єдине покоління без розділів поза ним - сайт крок покоління пропускає,
+        # тож розділи й схеми прямо на поколінні віддаємо одразу з нього.
+        only_model = _epc_model_by_name(session, model)
+        only_gens = _epc_generation_nodes(session, only_model) if only_model else []
+        if len(only_gens) == 1 and not _strict_generation_schematic_ids(
+            session, model, FLAT_GENERATION_SENTINEL
+        ):
+            scope_gen = only_gens[0]
     if scope_gen is not None:
         # Покоління обране в меню за id: розділи лише з його піддерева.
         model = _scope_model_name(session, scope_gen)

@@ -1286,7 +1286,8 @@ export const SchemesCatalog: React.FC = () => {
               <p className="text-gray-400 font-manrope text-sm">Завантаження розділів…</p>
             </div>
           ) : (selectedNode ? nodeChildren : tree).length === 0 &&
-            generationLevelSchematics.length === 0 ? (
+            generationLevelSchematics.length === 0 &&
+            modelLevelSchematics.length === 0 ? (
             <div className="bg-white rounded-3xl border border-gray-100 p-10 text-center">
               <Layers size={32} className="mx-auto text-gray-300 mb-3" />
               <p className="text-gray-400 font-manrope text-sm">Схем не знайдено.</p>
@@ -1340,6 +1341,69 @@ export const SchemesCatalog: React.FC = () => {
                     </button>
                   );
                 })}
+            </div>
+          )}
+          {/* Схеми прямо на поколінні чи моделі (без розділу) - окремими картками. */}
+          {!selectedNode && generationLevelSchematics.length > 0 && (
+            <div className="mt-8">
+              <div className="flex items-center gap-3 mb-3">
+                <span className="text-sm font-semibold text-gray-500 font-manrope">Схеми покоління</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {generationLevelSchematics.map((s) => (
+                <Link
+                  key={s.id}
+                  to={`/schemes/${s.id}`}
+                  className="group bg-white rounded-3xl border border-gray-100 overflow-hidden shadow-xs hover:shadow-xl transition-shadow flex flex-col"
+                >
+                  <div className="relative h-52 bg-[#fbfbfb] p-6 flex items-center justify-center border-b border-gray-50">
+                    {s.image_url ? (
+                      <img src={getFullImageUrl(s.image_url)} alt={s.title} className="max-h-full max-w-full object-contain transition-transform group-hover:scale-105" />
+                    ) : (
+                      <Layers size={40} className="text-gray-300" />
+                    )}
+                    <div className="absolute top-4 right-4 bg-tesla-red text-white text-xs font-bold px-2.5 py-1 rounded-full font-montserrat flex items-center gap-1 shadow-sm">
+                      <MapPin size={12} />
+                      {s.hotspots_count || 0} точок
+                    </div>
+                  </div>
+                  <div className="p-6">
+                    <h3 className="font-montserrat font-bold text-gray-900 text-lg group-hover:text-tesla-red transition-colors line-clamp-1">{s.title}</h3>
+                  </div>
+                </Link>
+                ))}
+              </div>
+            </div>
+          )}
+          {!selectedNode && modelLevelSchematics.length > 0 && (
+            <div className="mt-8">
+              <div className="flex items-center gap-3 mb-3">
+                <span className="text-sm font-semibold text-gray-500 font-manrope">Схеми моделі</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {modelLevelSchematics.map((s) => (
+                <Link
+                  key={s.id}
+                  to={`/schemes/${s.id}`}
+                  className="group bg-white rounded-3xl border border-gray-100 overflow-hidden shadow-xs hover:shadow-xl transition-shadow flex flex-col"
+                >
+                  <div className="relative h-52 bg-[#fbfbfb] p-6 flex items-center justify-center border-b border-gray-50">
+                    {s.image_url ? (
+                      <img src={getFullImageUrl(s.image_url)} alt={s.title} className="max-h-full max-w-full object-contain transition-transform group-hover:scale-105" />
+                    ) : (
+                      <Layers size={40} className="text-gray-300" />
+                    )}
+                    <div className="absolute top-4 right-4 bg-tesla-red text-white text-xs font-bold px-2.5 py-1 rounded-full font-montserrat flex items-center gap-1 shadow-sm">
+                      <MapPin size={12} />
+                      {s.hotspots_count || 0} точок
+                    </div>
+                  </div>
+                  <div className="p-6">
+                    <h3 className="font-montserrat font-bold text-gray-900 text-lg group-hover:text-tesla-red transition-colors line-clamp-1">{s.title}</h3>
+                  </div>
+                </Link>
+                ))}
+              </div>
             </div>
           )}
         </div>
