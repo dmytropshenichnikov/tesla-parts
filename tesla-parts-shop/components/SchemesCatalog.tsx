@@ -1215,15 +1215,19 @@ export const SchemesCatalog: React.FC = () => {
                     <h3 className="font-bold text-sm sm:text-lg text-gray-900 group-hover:text-tesla-red transition-colors pr-2 leading-tight">
                       {title}
                     </h3>
-                    {years && (
-                      <span className="text-xs sm:text-sm text-gray-600 bg-gray-100 px-2 py-0.5 rounded inline-block mt-1 sm:mt-2 mr-1">
-                        {years}
-                      </span>
-                    )}
-                    {count > 0 && (
-                      <span className="text-xs sm:text-sm text-tesla-red bg-red-50 px-2 py-0.5 rounded inline-block mt-1 sm:mt-2">
-                        {`${count} ${pluralSchemes(count)}`}
-                      </span>
+                    {(years || count > 0) && (
+                      <div className="flex flex-col items-start gap-1 sm:gap-1.5 mt-1 sm:mt-2">
+                        {years && (
+                          <span className="text-xs sm:text-sm text-gray-600 bg-gray-100 px-2 py-0.5 rounded whitespace-nowrap">
+                            {years}
+                          </span>
+                        )}
+                        {count > 0 && (
+                          <span className="text-xs sm:text-sm text-tesla-red bg-red-50 px-2 py-0.5 rounded whitespace-nowrap">
+                            {`${count} ${pluralSchemes(count)}`}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
 
