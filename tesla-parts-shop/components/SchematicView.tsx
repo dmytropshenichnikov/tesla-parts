@@ -75,48 +75,9 @@ const hotspotDisplayCode = (hotspot: SchematicHotspot): string => {
   return variantCode(hotspot.variants?.[0]?.name);
 };
 
-/**
- * Підпис варіанта без дублів із заголовком картки точки.
- * Імʼя товару в каталозі зазвичай має вигляд «код - назва Tesla Model 3, Highland...»,
- * а код і назва точки вже показані над списком варіантів - повторювати їх у кожному
- * рядку не треба. Сегменти через кому (модель/покоління) дедуплікуємо зі збереженням
- * порядку. Дані не чіпаємо - лише рендер.
- */
-const variantDisplayName = (hotspot: SchematicHotspot, variant: HotspotVariant): string => {
-  const original = (variant.name || '').trim();
-  if (!original) return original;
-  // Різні деталі на одній точці: повна назва товару з його кодом, інакше
-  // після вирізання коду й назви точки лишалось лише «Tesla Model 3».
-  if (hasDistinctVariantCodes(hotspot)) return original;
-  let label = original;
-  const partNumber = hotspotDisplayCode(hotspot);
-  if (partNumber) {
-    const prefix = `${partNumber} - `;
-    if (label.toLowerCase().startsWith(prefix.toLowerCase())) {
-      label = label.slice(prefix.length).trim();
-    }
-  }
-  const hotspotName = (hotspot.name || '').trim();
-  if (hotspotName) {
-    const idx = label.toLowerCase().indexOf(hotspotName.toLowerCase());
-    if (idx >= 0) {
-      label = (label.slice(0, idx) + label.slice(idx + hotspotName.length)).trim();
-      label = label.replace(/^\s*-\s*/, '').replace(/\s{2,}/g, ' ');
-    }
-  }
-  const seen = new Set<string>();
-  const segments = label
-    .split(',')
-    .map((segment) => segment.trim())
-    .filter(Boolean)
-    .filter((segment) => {
-      const key = segment.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  label = segments.join(', ');
-  return label || original;
+/** Підпис варіанта - повна назва товару з кодом, як у каталозі. */
+const variantDisplayName = (variant: HotspotVariant): string => {
+  return (variant.name || '').trim();
 };
 
 /** Чи належить точка схеми запиту з пошуку (парт-номер / назва / варіант). */
@@ -1508,12 +1469,12 @@ export const SchematicView: React.FC<SchematicViewProps> = ({
                                   title="Відкрити картку товару"
                                   className="inline-flex items-center gap-1 text-xs text-gray-600 hover:text-tesla-red font-manrope ml-1 underline decoration-dotted underline-offset-2 transition-colors"
                                 >
-                                  {variantDisplayName(h, v)}
+                                  {variantDisplayName(v)}
                                   <ExternalLink size={12} className="shrink-0 opacity-70" />
                                 </Link>
                               ) : (
                                 <span className="text-xs text-gray-600 font-manrope ml-1">
-                                  {variantDisplayName(h, v)}
+                                  {variantDisplayName(v)}
                                 </span>
                               )
                             )}
