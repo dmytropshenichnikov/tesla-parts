@@ -358,7 +358,7 @@ const SubcategoryItem: React.FC<SubcategoryItemProps> = ({
   const siblingIndex = siblings.findIndex((s) => s.id === subcategory.id);
 
   return (
-    <div className="border-l border-gray-100 ml-4">
+    <div className={level < 5 ? 'border-l border-gray-100 ml-4' : ''}>
       <div
         draggable={!isEditing && Boolean(onReorderSubcategories) && siblingIndex >= 0}
         onDragStart={(e) => {
@@ -384,11 +384,11 @@ const SubcategoryItem: React.FC<SubcategoryItemProps> = ({
           ordered.splice(to, 0, moved);
           void onReorderSubcategories?.(ordered);
         }}
-        className={`flex items-center justify-between py-2 hover:bg-gray-50 rounded px-2 ${level > 0 ? 'ml-4' : ''} ${
+        className={`flex items-center justify-between py-2 hover:bg-gray-50 rounded px-2 ${
           draggedSubcategoryId === subcategory.id ? 'opacity-50' : ''
         }`}
       >
-        <div className="flex items-center gap-2 text-gray-700 flex-1">
+        <div className="flex items-center gap-2 text-gray-700 flex-1 min-w-0">
           {canExpand && (
             <button
               type="button"
@@ -917,7 +917,7 @@ const SubcategoryItem: React.FC<SubcategoryItemProps> = ({
 
           {/* Children Subcategories */}
           {hasChildren && (
-            <div className="ml-2">
+            <div className={level < 5 ? 'ml-2' : ''}>
               {subcategory.subcategories?.map((child) => (
                 <SubcategoryItem
                   key={child.id}
@@ -1351,7 +1351,7 @@ const CategoryList: React.FC = () => {
   );
 
   return (
-    <div className="max-w-4xl mx-auto">
+    <div className="w-full">
       <h1 className="text-2xl font-bold mb-6 text-gray-800">
         Керування категоріями
       </h1>

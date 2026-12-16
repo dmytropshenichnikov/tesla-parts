@@ -1475,7 +1475,7 @@ def get_schematic_sections(
             parent_list = entry["children"]
 
     def _sort_tree(nodes: list) -> list:
-        nodes.sort(key=lambda n: (n.get("sort_order", 0), -n.get("count", 0), n.get("name", "")))
+        nodes.sort(key=lambda n: (-n.get("sort_order", 0), n.get("id") or 0))
         for n in nodes:
             _sort_tree(n["children"])
         return nodes

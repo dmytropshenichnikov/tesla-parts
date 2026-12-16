@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Layers,
@@ -15,7 +15,7 @@ import {
   Package
 } from 'lucide-react';
 import { api } from '../services/api';
-import { Currency, SchematicSummary, SavedCar, SchematicModelOption, SchematicSectionGroup, SchematicLevelItem, Product } from '../types';
+import { Currency, SchematicSummary, SavedCar, SchematicModelOption, SchematicSectionGroup, SchematicLevelItem, SchematicTreeNode, Product } from '../types';
 import { slugify } from '../utils/slugify';
 import {
   catalogGenerationKey,
@@ -38,6 +38,49 @@ const ALL_GENERATIONS = 'Всі покоління';
 const FLAT_GENERATION = '__flat__';
 /** «Усі підсистеми розділу» */
 const ALL_SUBSYSTEMS = '__all_subsystems__';
+
+const findTreePath = (
+  nodes: SchematicTreeNode[],
+  id: number,
+  trail: SchematicTreeNode[] = []
+): SchematicTreeNode[] | null => {
+  for (const node of nodes) {
+    const next = [...trail, node];
+    if (node.id === id) return next;
+    const found = findTreePath(node.children || [], id, next);
+    if (found) return found;
+  }
+  return null;
+};
+
+const resolveLegacyTreePath = (
+  nodes: SchematicTreeNode[],
+  section: string,
+  subsystem: string
+): SchematicTreeNode[] => {
+  const want = [section, subsystem].filter(Boolean);
+  if (want.length === 0) return [];
+  const norm = (v: string) => (v || '').trim().toLowerCase();
+  const walk = (list: SchematicTreeNode[], trail: SchematicTreeNode[]): SchematicTreeNode[] | null => {
+    for (const node of list) {
+      const next = [...trail, node];
+      const names = next.map((n) => norm(n.name));
+      // Збіг має завершуватись на останньому очікуваному рівні; якщо section
+      // проміжний (напр. «КУЗОВ» під «ТЕСТ ПЕРЕМІЩЕННЯ»), шукаємо піддерево.
+      if (names[names.length - 1] === norm(want[want.length - 1])) {
+        const tail = names.slice(-want.length);
+        if (tail.every((v, i) => v === norm(want[i]))) {
+          // якщо передано section+subsystem, потрібно щоб section був предком subsystem
+          return next;
+        }
+      }
+      const found = walk(node.children || [], next);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(nodes, []) || [];
+};
 
 /** «1 схема / 2 схеми / 5 схем» - для підпису під моделлю */
 const pluralSchemes = (n: number) => {
@@ -156,13 +199,11 @@ const withSchematicsOnly = (options: SchematicModelOption[]): SchematicModelOpti
   options
     .filter((o) => (o.schematics_count || 0) > 0)
     .map((o) => {
+      const counts = new Map((o.generation_nodes || []).map((n) => [n.name, n.count]));
+      const generations = o.generations.filter((g) => (counts.get(g) ?? 1) > 0);
+      const generation = generations.includes(o.generation) ? o.generation : generations[0] ?? o.generation;
       // Приховане покоління не відкривається і з посилання - тоді «усі покоління».
       const generation_nodes = o.generation_nodes?.filter((n) => (n.count ?? 1) > 0);
-      // Покоління з вузлами - за вузлами (однойменні з різними роками не зливаються).
-      const generations = o.generation_nodes?.length
-        ? (generation_nodes || []).map((n) => n.name)
-        : o.generations;
-      const generation = generations.includes(o.generation) ? o.generation : generations[0] ?? o.generation;
       return { ...o, generations, generation, generation_nodes };
     });
 
@@ -177,22 +218,23 @@ export const SchemesCatalog: React.FC = () => {
    */
   const goToStep = (patch: Record<string, string | null>, replace = false) => {
     const next = new URLSearchParams(window.location.search);
-    // Id вузла ходить парою з назвою кроку: крок змінили чи скинули без id -
-    // id теж скидаємо, щоб старий вузол не тягнувся в новий вибір.
-    const stepIds: Record<string, string> = {
-      generation: 'gen_id',
-      section: 'section_id',
-      subsystem: 'subsystem_id',
-    };
-    const withIds: Record<string, string | null> = { ...patch };
-    Object.entries(stepIds).forEach(([step, idKey]) => {
-      if (('model' in patch || step in patch) && !(idKey in patch)) withIds[idKey] = null;
-    });
-    patch = withIds;
     Object.entries(patch).forEach(([key, value]) => {
       if (!value) next.delete(key);
       else next.set(key, value);
     });
+    if ('path' in patch) {
+      setSelectedPathIds(
+        (patch.path || '')
+          .split(',')
+          .map((v) => parseInt(v, 10))
+          .filter((v) => Number.isFinite(v))
+      );
+    }
+    if ('section' in patch || 'subsystem' in patch) {
+      setLegacyPathNames(
+        [patch.section || '', patch.subsystem || ''].filter(Boolean)
+      );
+    }
     setSearchParams(next, { replace });
   };
   /**
@@ -209,12 +251,12 @@ export const SchemesCatalog: React.FC = () => {
       goToStep({ all: null }, true);
       return;
     }
-    if (selectedSubsystem) {
-      goToStep({ subsystem: null }, true);
+    if (selectedPathIds.length > 1) {
+      goToStep({ path: selectedPathIds.slice(0, -1).join(','), nodeall: null, section: null, subsystem: null }, true);
       return;
     }
-    if (selectedSection) {
-      goToStep({ section: null, subsystem: null, all: null }, true);
+    if (selectedPathIds.length === 1 || legacyPathNames.length > 0) {
+      goToStep({ path: null, nodeall: null, section: null, subsystem: null, all: null }, true);
       return;
     }
     if (selectedModel) {
@@ -242,17 +284,12 @@ export const SchemesCatalog: React.FC = () => {
   const [selectedModel, setSelectedModel] = useState<string>('');
   const [selectedGen, setSelectedGen] = useState<string>(ALL_GENERATIONS);
   // Шлях до схеми як у каталозі: розділ → підсистема → схема
-  const [sections, setSections] = useState<SchematicSectionGroup[]>([]);
+  const [tree, setTree] = useState<SchematicTreeNode[]>([]);
   const [sectionsLoading, setSectionsLoading] = useState(false);
   const [modelLevelSchematics, setModelLevelSchematics] = useState<SchematicLevelItem[]>([]);
   const [generationLevelSchematics, setGenerationLevelSchematics] = useState<SchematicLevelItem[]>([]);
-  const [selectedSection, setSelectedSection] = useState<string>('');
-  const [selectedSubsystem, setSelectedSubsystem] = useState<string>('');
-  // Id вузлів, обраних у меню: однакові назви в різних гілках каталогу
-  // (два «Classic» після перенесення покоління) не зливаються.
-  const [selectedGenId, setSelectedGenId] = useState<number | null>(null);
-  const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
-  const [selectedSubsystemId, setSelectedSubsystemId] = useState<number | null>(null);
+  const [selectedPathIds, setSelectedPathIds] = useState<number[]>([]);
+  const [legacyPathNames, setLegacyPathNames] = useState<string[]>([]);
   const [showAllSchematics, setShowAllSchematics] = useState(false);
   // Вузли розділу, у яких для обраного покоління є ВЛАСНА схема. Решта вузлів
   // веде на базову схему («Стандартна») - у списку підсистем це видно бейджем.
@@ -269,9 +306,8 @@ export const SchemesCatalog: React.FC = () => {
   // схем не вантажимо), і ключ-порівняння ставав простроченим з обох боків  - 
   // автовідкриття знову стріляло по старому списку.
   const selectionKey = [
-    selectedModel, selectedGen, selectedSection,
-    selectedSubsystem, showAllSchematics ? 'all' : '', activeSearch,
-    selectedGenId ?? '', selectedSectionId ?? '', selectedSubsystemId ?? '',
+    selectedModel, selectedGen, selectedPathIds.join(','),
+    showAllSchematics ? 'all' : '', activeSearch,
   ].join('|');
   useEffect(() => {
     selectionKeyRef.current = selectionKey;
@@ -295,18 +331,6 @@ export const SchemesCatalog: React.FC = () => {
   // Поки рік/покоління не обрано - розділи не показуємо: інакше список змішаний
   // (Classic + Highland разом), і людина знову бачить «схеми не ті».
   const needsGeneration = availableGenerations.length > 0 && selectedGen === ALL_GENERATIONS;
-  // Картки поколінь - за вузлами (id): два «Classic» з різними роками - дві картки.
-  type GenerationNode = NonNullable<SchematicModelOption['generation_nodes']>[number];
-  const generationNodes: GenerationNode[] = activeModelObj?.generation_nodes || [];
-  const generationChoices: { key: string; name: string; node?: GenerationNode }[] =
-    availableGenerations.length === 0
-      ? []
-      : generationNodes.length > 0 && generationNodes.every((node) => node.node_id)
-        ? [
-            ...generationNodes.map((node) => ({ key: `n${node.node_id}`, name: node.name, node })),
-            ...(hasFlatSections ? [{ key: FLAT_GENERATION, name: FLAT_GENERATION }] : []),
-          ]
-        : availableGenerations.map((gen) => ({ key: gen, name: gen }));
 
   // Garage state
   const [isGarageOpen, setIsGarageOpen] = useState(false);
@@ -325,38 +349,38 @@ export const SchemesCatalog: React.FC = () => {
     </button>
   );
 
-  const activeSection =
-    (selectedSectionId
-      ? sections.find((s) => s.node_id === selectedSectionId)
-      : undefined) ||
-    (selectedSection ? sections.find((s) => s.section === selectedSection) : undefined) ||
-    null;
-  const activeSectionSubsystems = activeSection ? activeSection.subsystems : [];  // Бекенд кладе схеми БЕЗ підсистеми в кошик «Інше» - це не справжній крок
-  // вибору. Якщо в розділі немає ЖОДНОЇ реальної підсистеми, крок пропускаємо
-  // і показуємо схеми одразу (інакше був тупиковий екран «Оберіть підсистему: ІНШЕ»).
   const isFallbackSubsystem = (name?: string | null) =>
     (name || '').trim().toLowerCase() === 'інше';
-  const realSubsystems = activeSectionSubsystems.filter(
-    (s) => !isFallbackSubsystem(s.subsystem)
+
+  const selectedTreePath = useMemo(
+    () =>
+      selectedPathIds.length
+        ? findTreePath(tree, selectedPathIds[selectedPathIds.length - 1]) || []
+        : [],
+    [tree, selectedPathIds]
   );
-  // Крок «підсистема» показуємо завжди, якщо в розділі є підсистеми:
-  // шлях такий самий, як у каталозі - авто → розділ → підсистема → схема
-  const needsSubsystemStep = Boolean(activeSection) && realSubsystems.length > 0;
-  // Якщо в посиланні прийшла підсистема, якої немає в цьому розділі (або взагалі
-  // сміттєве значення) - не показуємо порожній список, а повертаємось на крок
-  // вибору підсистеми. Інакше було «Схем не знайдено» і чип із дивним текстом.
+  const selectedNode = selectedTreePath.length
+    ? selectedTreePath[selectedTreePath.length - 1]
+    : null;
+  const showNodeAll = searchParams.get('nodeall') === '1';
+  const nodeChildren = (selectedNode?.children || []).filter(
+    (child) => !isFallbackSubsystem(child.name)
+  );
+  // Переходимо до схем, коли обрано листок дерева (або натиснуто «усі схеми вузла»).
+  const needsChildStep = Boolean(selectedNode) && nodeChildren.length > 0 && !showNodeAll;
+  const canShowSchemes =
+    Boolean(selectedModel) &&
+    (showAllSchematics ||
+      (tree.length > 0 && selectedTreePath.length > 0 && !needsChildStep));
+
+  // Старі URL з section/subsystem: шукаємо відповідний шлях у дереві.
   useEffect(() => {
-    if (!selectedSection || !selectedSubsystem || selectedSubsystem === ALL_SUBSYSTEMS) return;
-    if (sectionsLoading || sections.length === 0) return;
-    const group = activeSection;
-    if (!group) return;
-    const known = group.subsystems.some((item) =>
-      selectedSubsystemId ? item.node_id === selectedSubsystemId : item.subsystem === selectedSubsystem
-    );
-    if (!known) {
-      goToStep({ subsystem: null }, true);
+    if (selectedPathIds.length > 0 || tree.length === 0 || legacyPathNames.length === 0) return;
+    const resolved = resolveLegacyTreePath(tree, legacyPathNames[0] || '', legacyPathNames[1] || '');
+    if (resolved.length > 0) {
+      setSelectedPathIds(resolved.map((n) => n.id));
     }
-  }, [selectedSection, selectedSubsystem, sections, sectionsLoading]);
+  }, [tree, legacyPathNames, selectedPathIds.length]);
 
   // Авто-відкриття єдиної схеми підсистеми прибрано навмисно (єдине правило
   // «закрито на вході»): після кліку по підсистемі лишається видимим список
@@ -366,14 +390,7 @@ export const SchemesCatalog: React.FC = () => {
   // Поки не готові, список схем НЕ показуємо і НЕ вантажимо: інакше на reload
   // сторінки з розділом в URL між картками підсистем на долю секунди блимає
   // чужий блок «Вузли та схеми (0)» + «Завантаження схем...» (відео 12.10).
-  const sectionsReady = sections.length > 0;
-  // Список схем показуємо, коли шлях пройдено або користувач попросив усі схеми
-  const canShowSchemes =
-    Boolean(selectedModel) &&
-    (showAllSchematics ||
-      (sectionsReady &&
-        Boolean(selectedSection) &&
-        (!needsSubsystemStep || Boolean(selectedSubsystem))));
+
 
   // Категорії каталогу - джерело моделей і поколінь для фільтрів.
   // Нічого не підставляємо автоматично: спершу користувач має обрати своє авто,
@@ -384,17 +401,13 @@ export const SchemesCatalog: React.FC = () => {
     });
   }, []);
 
+  const searchKey = searchParams.toString();
   useEffect(() => {
     if (modelOptions.length === 0) return;
 
     const vinParam = searchParams.get('vin');
     const modelParam = searchParams.get('model');
     const genParam = searchParams.get('generation');
-    const idParam = (key: string): number | null => {
-      const value = Number(searchParams.get(key));
-      return Number.isFinite(value) && value > 0 ? value : null;
-    };
-    const genIdParam = idParam('gen_id');
 
     if (modelParam || genParam) {
       const option = resolveOption(modelOptions, modelParam || genParam, genParam);
@@ -417,18 +430,12 @@ export const SchemesCatalog: React.FC = () => {
                 generationKeysMatch(node.label, genParam)
             )
           : undefined;
-        // Id вузла з посилання - точний вибір серед однойменних поколінь.
-        const idGen = genIdParam
-          ? option.generation_nodes?.find((node) => node.node_id === genIdParam)
-          : undefined;
-        setSelectedGenId(idGen?.node_id ?? nodeGen?.node_id ?? null);
         const shortKey = genParam ? catalogGenerationKey(genParam, option.category) : '';
         const keyGen = shortKey
           ? option.generations.find((g) => generationKeysMatch(g, shortKey))
           : undefined;
         setSelectedGen(
-          idGen?.name ||
-            exactGen ||
+          exactGen ||
             nodeGen?.name ||
             keyGen ||
             (genParam === FLAT_GENERATION && (option.flat_count || 0) > 0
@@ -439,10 +446,14 @@ export const SchemesCatalog: React.FC = () => {
     }
 
     // Кроки шляху теж читаємо з URL - «Назад» працює покроково
-    setSelectedSection(searchParams.get('section') || '');
-    setSelectedSubsystem(searchParams.get('subsystem') || '');
-    setSelectedSectionId(idParam('section_id'));
-    setSelectedSubsystemId(idParam('subsystem_id'));
+    const pathParam = (searchParams.get('path') || '')
+      .split(',')
+      .map((v) => parseInt(v, 10))
+      .filter((v) => Number.isFinite(v));
+    setSelectedPathIds(pathParam);
+    setLegacyPathNames(
+      [searchParams.get('section') || '', searchParams.get('subsystem') || ''].filter(Boolean)
+    );
     setShowAllSchematics(searchParams.get('all') === '1');
     // Рядок пошуку теж живе в URL: посиланням на знайдену схему можна
     // поділитись, а «Назад» повертає до результатів пошуку.
@@ -452,7 +463,6 @@ export const SchemesCatalog: React.FC = () => {
     if (!modelParam && !genParam) {
       setSelectedModel('');
       setSelectedGen(ALL_GENERATIONS);
-      setSelectedGenId(null);
     }
 
     if (vinParam && vinParam.length === 17) {
@@ -462,11 +472,8 @@ export const SchemesCatalog: React.FC = () => {
           if (option) {
             setSelectedModel(option.category);
             setSelectedGen(ALL_GENERATIONS);
-            setSelectedGenId(null);
-            setSelectedSection('');
-            setSelectedSubsystem('');
-            setSelectedSectionId(null);
-            setSelectedSubsystemId(null);
+            setSelectedPathIds([]);
+            setLegacyPathNames([]);
           }
           const newCar: SavedCar = {
             id: `car_${Date.now()}`,
@@ -485,7 +492,7 @@ export const SchemesCatalog: React.FC = () => {
         }
       }).catch(console.error);
     }
-  }, [searchParams, modelOptions]);
+  }, [searchKey, modelOptions]);
 
   useEffect(() => {
     loadActiveCar();
@@ -498,14 +505,14 @@ export const SchemesCatalog: React.FC = () => {
   // схеми рівня моделі - вже на кроці моделі, покоління - на його кроці.
   useEffect(() => {
     if (!selectedModel) {
-      setSections([]);
+      setTree([]);
       setModelLevelSchematics([]);
       setGenerationLevelSchematics([]);
       return;
     }
     let cancelled = false;
     if (needsGeneration) {
-      setSections([]);
+      setTree([]);
       setGenerationLevelSchematics([]);
       setSectionsLoading(false);
       api
@@ -527,14 +534,10 @@ export const SchemesCatalog: React.FC = () => {
         // Покоління показує лише власні схеми; база - на Classic.
         own_only:
           !!selectedGen && selectedGen !== ALL_GENERATIONS && !isBaseGeneration(selectedGen),
-        generation_node_id:
-          selectedGen && selectedGen !== ALL_GENERATIONS && selectedGen !== FLAT_GENERATION
-            ? selectedGenId
-            : null,
       })
       .then((data) => {
         if (!cancelled) {
-          setSections(data.sections);
+          setTree(data.tree || []);
           setGenerationLevelSchematics(data.generation_schematics || []);
           setModelLevelSchematics(data.model_schematics || []);
         }
@@ -545,7 +548,7 @@ export const SchemesCatalog: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedModel, selectedGen, selectedGenId]);
+  }, [selectedModel, selectedGen]);
 
   // Які вузли мають власну схему обраного покоління (Highland, Juniper).
   // Без цього людина бачила «Highland» в іконці й базову схему за кліком -
@@ -562,11 +565,7 @@ export const SchemesCatalog: React.FC = () => {
     }
     let cancelled = false;
     api
-      .getSchematics({
-        model: selectedModel,
-        generation: selectedGen,
-        node_id: selectedGen !== FLAT_GENERATION ? selectedGenId : null,
-      })
+      .getSchematics({ model: selectedModel, generation: selectedGen })
       .then((list) => {
         if (cancelled) return;
         setOwnGenSubsystems(
@@ -581,11 +580,11 @@ export const SchemesCatalog: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedModel, selectedGen, selectedGenId]);
+  }, [selectedModel, selectedGen]);
 
   // На кроці «підсистема» підтягуємо деталі саме цього вузла з каталогу
   useEffect(() => {
-    if (!selectedModel || !selectedSubsystem || selectedSubsystem === ALL_SUBSYSTEMS) {
+    if (!selectedModel || !selectedNode || selectedNode.children.length > 0) {
       setSubsystemParts([]);
       setSubsystemCatalog(null);
       return;
@@ -593,28 +592,25 @@ export const SchemesCatalog: React.FC = () => {
 
     let cancelled = false;
     (async () => {
-      // Однойменні підсистеми є в кількох поколіннях - уточнюємо покоління й розділ.
       const generation =
         selectedGen && selectedGen !== ALL_GENERATIONS && selectedGen !== FLAT_GENERATION
           ? selectedGen
           : undefined;
+      const parentName =
+        selectedTreePath.length > 1
+          ? selectedTreePath[selectedTreePath.length - 2].name
+          : undefined;
       const info = await api.getSubcategoryForSubsystem({
         model: selectedModel,
-        subsystem: selectedSubsystem,
+        subsystem: selectedNode.name,
         generation,
-        section: selectedSection || undefined,
-        node_id:
-          selectedSubsystemId ||
-          activeSection?.subsystems.find((item) => item.subsystem === selectedSubsystem)?.node_id ||
-          null,
+        section: parentName,
       });
       if (cancelled) return;
-      // Товарна зв'язка: товари показують точки схем цієї підсистеми,
-      // магазинне дерево за ім'ям не резолвиться.
       if (info.products && info.products.length > 0) {
         setSubsystemCatalog({
           id: info.subcategory_id ?? 0,
-          name: info.subcategory_name || selectedSubsystem,
+          name: info.subcategory_name || selectedNode.name,
         });
         setSubsystemParts(info.products);
         return;
@@ -626,7 +622,7 @@ export const SchemesCatalog: React.FC = () => {
       }
       setSubsystemCatalog({
         id: info.subcategory_id,
-        name: info.subcategory_name || selectedSubsystem,
+        name: info.subcategory_name || selectedNode.name,
       });
       const products = await api
         .getProducts({ subId: info.subcategory_id, limit: 6 })
@@ -637,7 +633,7 @@ export const SchemesCatalog: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedModel, selectedSubsystem, selectedGen, selectedSection, selectedSubsystemId, activeSection]);
+  }, [selectedModel, selectedNode, selectedGen, selectedTreePath]);
 
   // Вантажимо схеми, коли обрано авто. Виняток - пошук за парт-номером:
   // він має працювати й без вибору моделі (шукаємо по всьому каталогу схем).
@@ -652,7 +648,7 @@ export const SchemesCatalog: React.FC = () => {
     // canShowSchemes у залежностях: на reload дерево розділів під'їжджає
     // ПІСЛЯ відновлення шляху з URL, і без цього fetch не перезапускався  - 
     // список схем вічно висів на «Завантаження схем...».
-  }, [selectedModel, selectedGen, activeSearch, selectedSection, selectedSubsystem, showAllSchematics, canShowSchemes, selectedGenId, selectedSectionId, selectedSubsystemId, activeSection]);
+  }, [selectedModel, selectedGen, activeSearch, selectedPathIds, showAllSchematics, canShowSchemes]);
 
   const loadActiveCar = () => {
     try {
@@ -688,33 +684,13 @@ export const SchemesCatalog: React.FC = () => {
 
       const apiGen = selectedGen === ALL_GENERATIONS ? undefined : selectedGen;
 
-      // Найглибший обраний вузол меню - за id: схеми беруться з його піддерева,
-      // назви не порівнюються (однойменні гілки не змішуються).
-      const realSubsystem =
-        selectedSubsystem &&
-        selectedSubsystem !== ALL_SUBSYSTEMS &&
-        !isFallbackSubsystem(selectedSubsystem);
-      const scopeNodeId = activeSearch
-        ? null
-        : (realSubsystem &&
-            (selectedSubsystemId ||
-              activeSection?.subsystems.find((item) => item.subsystem === selectedSubsystem)?.node_id)) ||
-          (selectedSection && (selectedSectionId || activeSection?.node_id)) ||
-          (apiGen && apiGen !== FLAT_GENERATION && selectedGenId) ||
-          null;
-
       const data = await api.getSchematics({
         model: apiModel,
         generation: apiGen,
-        section: selectedSection || undefined,
-        subsystem:
-          selectedSubsystem &&
-          selectedSubsystem !== ALL_SUBSYSTEMS &&
-          !isFallbackSubsystem(selectedSubsystem)
-            ? selectedSubsystem
-            : undefined,
-        q: activeSearch || undefined,
-        node_id: scopeNodeId,
+        node_id: selectedPathIds.length
+          ? selectedPathIds[selectedPathIds.length - 1]
+          : undefined,
+        q: activeSearch || undefined
       });
       // Відповідь із запізненням (користувач вже клікнув далі) - викидаємо,
       // щоб старий список не підміняв свіжий і не відкривав чужу схему.
@@ -771,9 +747,6 @@ export const SchemesCatalog: React.FC = () => {
   // Номери кроків рахуємо динамічно: якщо кроку покоління немає,
   // наступні зсуваються, щоб нумерація була послідовною.
   const generationNode = (gen: string) =>
-    (selectedGenId && gen === selectedGen
-      ? activeModelObj?.generation_nodes?.find((item) => item.node_id === selectedGenId)
-      : undefined) ||
     activeModelObj?.generation_nodes?.find(
       (item) => item.name === gen || generationKeysMatch(item.name, gen) || generationKeysMatch(item.label, gen),
     );
@@ -1023,44 +996,48 @@ export const SchemesCatalog: React.FC = () => {
                 />
               </button>
 
-              {selectedSection && (
-                <>
-                  <ChevronRight size={14} className="text-gray-300 shrink-0" />
-                  {/* Клік ЗАВОДИТЬ у розділ (як чип моделі - у модель): лишаємо
-                      розділ обраним і показуємо його підсистеми. Нічого не закриває. */}
+              {(selectedTreePath.length > 0
+                ? selectedTreePath.map((node) => ({ id: node.id, name: node.name }))
+                : legacyPathNames.map((name) => ({ id: 0, name }))
+              ).map((node, index, arr) => (
+                <React.Fragment key={`${node.id}-${node.name}-${index}`}>
+                  <ChevronRight size={14} className="text-gray-400 shrink-0" />
                   <button
                     type="button"
                     onClick={() => {
-                      if (selectedSubsystem) {
-                        goToStep({ subsystem: null, all: null });
+                      if (index === arr.length - 1) {
+                        if (selectedPathIds.length) {
+                          goToStep({ nodeall: null, all: null });
+                        }
                         return;
                       }
-                      if (showAllSchematics) {
-                        goToStep({ all: null });
-                        return;
+                      if (selectedPathIds.length) {
+                        goToStep({
+                          path: selectedPathIds.slice(0, index + 1).join(','),
+                          nodeall: null,
+                          all: null,
+                        });
+                      } else {
+                        goToStep({
+                          section: legacyPathNames[0] || null,
+                          subsystem: null,
+                          path: null,
+                          nodeall: null,
+                          all: null,
+                        });
+                        setLegacyPathNames(legacyPathNames.slice(0, 1));
                       }
-                      // ми вже всередині цього розділу - нічого не скидаємо
                     }}
-                    title="Перейти до підсистем цього розділу"
-                    className="group inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white border border-gray-200 shadow-2xs font-montserrat font-bold text-sm text-gray-900 hover:border-tesla-red/60 hover:text-tesla-red hover:bg-red-50/40 transition-colors cursor-pointer"
+                    className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl border font-montserrat font-bold text-sm transition-colors cursor-pointer ${
+                      index === arr.length - 1
+                        ? 'bg-red-50 border-red-200 text-tesla-red'
+                        : 'bg-white border-gray-200 text-gray-900 hover:border-tesla-red/60 hover:text-tesla-red hover:bg-red-50/40'
+                    }`}
                   >
-                    {selectedSection}
-                    <ChevronRight
-                      size={14}
-                      className="text-gray-300 group-hover:text-tesla-red group-hover:translate-x-0.5 transition-all"
-                    />
+                    {node.name}
                   </button>
-                </>
-              )}
-
-              {selectedSubsystem && selectedSubsystem !== ALL_SUBSYSTEMS && (
-                <>
-                  <ChevronRight size={14} className="text-gray-300 shrink-0" />
-                  <span className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-red-50 border border-red-200 font-montserrat font-bold text-sm text-tesla-red">
-                    {selectedSubsystem}
-                  </span>
-                </>
-              )}
+                </React.Fragment>
+              ))}
 
               <button
                 onClick={() => {
@@ -1068,8 +1045,8 @@ export const SchemesCatalog: React.FC = () => {
                   // одного goToStep недостатньо
                   setSelectedModel('');
                   setSelectedGen(ALL_GENERATIONS);
-                  setSelectedSection('');
-                  setSelectedSubsystem('');
+                  setSelectedPathIds([]);
+                  setLegacyPathNames([]);
                   setShowAllSchematics(false);
                   goToStep({
                     model: null,
@@ -1110,13 +1087,9 @@ export const SchemesCatalog: React.FC = () => {
             2. Оберіть покоління
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-            {generationChoices.map(({ key: genKey, name: gen, node: choiceNode }) => {
-              const isSelected = choiceNode?.node_id
-                ? selectedGenId
-                  ? selectedGenId === choiceNode.node_id
-                  : selectedGen === gen
-                : selectedGen === gen;
-              const genNode = choiceNode || generationNode(gen);
+            {availableGenerations.map((gen) => {
+              const isSelected = selectedGen === gen;
+              const genNode = generationNode(gen);
               const isFlat = gen === FLAT_GENERATION;
               // Як картка підкатегорії в каталозі: фото повністю (object-contain),
               // назва, роки й кількість схем. «Без покоління» - фото моделі.
@@ -1128,7 +1101,7 @@ export const SchemesCatalog: React.FC = () => {
               const years = isFlat ? '' : (genNode?.code || '').trim();
               return (
                 <button
-                  key={genKey}
+                  key={gen}
                   aria-pressed={isSelected}
                   onClick={() =>
                     // Повторний клік по обраному поколінню - згортання: скидаємо
@@ -1136,13 +1109,7 @@ export const SchemesCatalog: React.FC = () => {
                     // показує розділи закритими (правило «закрито на вході»).
                     isSelected
                       ? goToStep({ generation: null, section: null, subsystem: null, all: null })
-                      : goToStep({
-                          generation: gen,
-                          gen_id: choiceNode?.node_id ? String(choiceNode.node_id) : null,
-                          section: null,
-                          subsystem: null,
-                          all: null,
-                        })
+                      : goToStep({ generation: gen, section: null, subsystem: null, all: null })
                   }
                   className={`h-full bg-white rounded-xl shadow-xs border hover:shadow-md active:scale-[0.98] transition-shadow duration-200 ease-out cursor-pointer group overflow-hidden flex items-center p-3 sm:p-5 text-left select-none ${
                     isSelected ? 'border-tesla-red ring-2 ring-tesla-red' : 'border-gray-100 hover:border-gray-200'
@@ -1206,243 +1173,112 @@ export const SchemesCatalog: React.FC = () => {
         </div>
       )}
 
-      {/* КРОК 3: розділ (шлях до схеми як у каталозі) */}
-      {selectedModel && !activeSearch && !showAllSchematics && !selectedSection && !needsGeneration && (
+      {/* Динамічні кроки дерева: будь-яка глибина категорій під поколінням */}
+      {selectedModel && !activeSearch && !showAllSchematics && !needsGeneration &&
+        !(selectedNode && nodeChildren.length === 0) && !showNodeAll && (
         <div className="mb-8">
           <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
             <div className="flex items-center gap-3">
               {BackButton}
               <span className="text-sm font-semibold text-gray-500 font-manrope">
-                {sectionStepNumber}. Оберіть розділ
+                {sectionStepNumber + selectedTreePath.length}.{' '}
+                {selectedTreePath.length > 0 ? 'Оберіть підрозділ' : 'Оберіть розділ'}
               </span>
             </div>
-            {sections.length > 0 && (
-              <button
-                onClick={() => goToStep({ all: '1' })}
-                className="inline-flex min-h-[44px] items-center justify-center px-2 -my-[14px] text-xs font-bold font-montserrat text-tesla-red hover:underline cursor-pointer"
-              >
-                Показати всі схеми
-              </button>
+            {tree.length > 0 && (
+              <div className="flex items-center gap-3">
+                {selectedNode && nodeChildren.length > 0 && (
+                  <button
+                    onClick={() => goToStep({ nodeall: '1', all: null })}
+                    className="inline-flex min-h-[44px] items-center justify-center px-2 -my-[14px] text-xs font-bold font-montserrat text-tesla-red hover:underline cursor-pointer"
+                  >
+                    Усі схеми цього розділу
+                  </button>
+                )}
+                {selectedTreePath.length === 0 && (
+                  <button
+                    onClick={() => goToStep({ all: '1' })}
+                    className="inline-flex min-h-[44px] items-center justify-center px-2 -my-[14px] text-xs font-bold font-montserrat text-tesla-red hover:underline cursor-pointer"
+                  >
+                    Показати всі схеми
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
-          {sectionsLoading && sections.length === 0 ? (
+          {sectionsLoading && tree.length === 0 ? (
             <div className="bg-white rounded-3xl border border-gray-100 p-10 text-center">
-              <div className="w-9 h-9 mx-auto mb-3 rounded-full border-4 border-gray-100 border-t-tesla-red animate-spin" />
+              <div className="w-8 h-8 mx-auto mb-3 rounded-full border-4 border-gray-100 border-t-tesla-red animate-spin" />
               <p className="text-gray-400 font-manrope text-sm">Завантаження розділів…</p>
             </div>
-          ) : sections.length === 0 && generationLevelSchematics.length === 0 && modelLevelSchematics.length === 0 ? (
-            <div className="bg-white rounded-3xl border border-dashed border-gray-300 p-10 text-center">
-              <Layers size={40} className="mx-auto text-gray-300 mb-3" />
-              <h3 className="font-montserrat font-bold text-gray-700">Для цієї моделі схем ще немає</h3>
-              <p className="text-gray-400 font-manrope text-sm mt-1">
-                Оберіть іншу модель або скористайтесь пошуком за парт-номером.
-              </p>
+          ) : (selectedNode ? nodeChildren : tree).length === 0 &&
+            generationLevelSchematics.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-gray-100 p-10 text-center">
+              <Layers size={32} className="mx-auto text-gray-300 mb-3" />
+              <p className="text-gray-400 font-manrope text-sm">Схем не знайдено.</p>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-              {sections.map((group) => {
-                const placement = resolvePhotoPlacement(group.photo_placement);
-                const isColumnPlacement =
-                  placement === 'top' || placement === 'bottom' || placement === 'photo';
-                return (
-                <button
-                  key={group.node_id ?? group.section}
-                  onClick={() =>
-                    goToStep({
-                      section: group.section,
-                      section_id: group.node_id ? String(group.node_id) : null,
-                      subsystem: null,
-                      all: null,
-                    })
-                  }
-                  className={`group flex ${isColumnPlacement ? 'flex-col gap-3 sm:gap-4' : 'items-center gap-4 sm:gap-5'} p-4 sm:p-5 rounded-2xl border border-gray-200 bg-white text-left transition-colors duration-200 hover:border-tesla-red hover:shadow-lg active:scale-[0.98] cursor-pointer`}
-                >
-                  {/* Картинка велика - і без сірих полів: розмір задає сама картинка */}
-                  {placement !== 'right' && placement !== 'bottom' && (
-                    <NodePhotoBox src={group.image} alt={group.section} placement={placement} />
-                  )}
-                  <div className={`flex items-center justify-between gap-3 ${isColumnPlacement ? 'w-full' : 'flex-1'} min-w-0`}>
-                    <div className="min-w-0">
-                      <div className="font-montserrat font-black text-sm sm:text-base text-tesla-dark leading-tight uppercase">
-                        {group.section}
+          ) : (selectedNode ? nodeChildren : tree).length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+              {(selectedNode ? nodeChildren : tree)
+                .filter((node) => !isFallbackSubsystem(node.name))
+                .map((node) => {
+                  const placement = resolvePhotoPlacement(node.photo_placement);
+                  const isColumnPlacement =
+                    placement === 'top' || placement === 'bottom' || placement === 'photo';
+                  return (
+                    <button
+                      key={node.id}
+                      onClick={() =>
+                        goToStep({
+                          path: [...selectedPathIds, node.id].join(','),
+                          nodeall: null,
+                          section: null,
+                          subsystem: null,
+                          all: null,
+                        })
+                      }
+                      className={`group flex ${isColumnPlacement ? 'flex-col gap-3 sm:gap-4' : 'items-center gap-4 sm:gap-5'} p-4 sm:p-5 rounded-2xl border border-gray-200 bg-white text-left transition-colors duration-200 hover:border-tesla-red hover:shadow-lg active:scale-[0.98] cursor-pointer`}
+                    >
+                      {placement !== 'right' && placement !== 'bottom' && (
+                        <NodePhotoBox src={node.image} alt={node.name} placement={placement} />
+                      )}
+                      <div className={`flex items-center justify-between gap-3 ${isColumnPlacement ? 'w-full' : 'flex-1'} min-w-0`}>
+                        <div className="min-w-0">
+                          <div className="font-montserrat font-black text-sm sm:text-base text-tesla-dark leading-tight uppercase">
+                            {node.name}
+                          </div>
+                          {node.count > 0 && (
+                            <span className="text-xs sm:text-sm text-tesla-red bg-red-50 px-2 py-0.5 rounded inline-block mt-1 sm:mt-2">
+                              {`${node.count} ${pluralSchemes(node.count)}`}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex-shrink-0 ml-2 text-gray-400 group-hover:text-tesla-red group-hover:translate-x-1 transition-all">
+                          <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6" />
+                        </div>
                       </div>
-                      <span className="inline-block mt-2 text-xs font-manrope font-medium text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md">
-                        {group.count} {pluralSchemes(group.count)}
-                        {group.subsystems.length > 1 && ` • ${group.subsystems.length} підсистем`}
-                      </span>
-                    </div>
-                    <ChevronRight
-                      size={18}
-                      className="text-gray-300 group-hover:text-tesla-red group-hover:translate-x-0.5 transition-all shrink-0"
-                    />
-                  </div>
-                  {(placement === 'right' || placement === 'bottom') && (
-                    <NodePhotoBox src={group.image} alt={group.section} placement={placement} />
-                  )}
-                </button>
-                );
-              })}
+                      {placement === 'right' && (
+                        <NodePhotoBox src={node.image} alt={node.name} placement={placement} />
+                      )}
+                      {placement === 'bottom' && (
+                        <NodePhotoBox src={node.image} alt={node.name} placement={placement} />
+                      )}
+                    </button>
+                  );
+                })}
             </div>
           )}
-          {generationLevelSchematics.length > 0 && (
-            <div className="mb-8">
-              <div className="flex items-center gap-3 mb-3">
-                <span className="text-sm font-semibold text-gray-500 font-manrope">Схеми покоління</span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {generationLevelSchematics.map((s) => (
-            <Link
-              key={s.id}
-              to={`/schemes/${s.id}`}
-              className="group bg-white rounded-3xl border border-gray-100 overflow-hidden shadow-xs hover:shadow-xl transition-shadow flex flex-col"
-            >
-              <div className="relative h-52 bg-[#fbfbfb] p-6 flex items-center justify-center border-b border-gray-50">
-                {s.image_url ? (
-                  <img src={getFullImageUrl(s.image_url)} alt={s.title} className="max-h-full max-w-full object-contain transition-transform group-hover:scale-105" />
-                ) : (
-                  <Layers size={40} className="text-gray-300" />
-                )}
-                <div className="absolute top-4 right-4 bg-tesla-red text-white text-xs font-bold px-2.5 py-1 rounded-full font-montserrat flex items-center gap-1 shadow-sm">
-                  <MapPin size={12} />
-                  {s.hotspots_count || 0} точок
-                </div>
-              </div>
-              <div className="p-6">
-                <h3 className="font-montserrat font-bold text-gray-900 text-lg group-hover:text-tesla-red transition-colors line-clamp-1">{s.title}</h3>
-              </div>
-            </Link>
-          ))}
-              </div>
-            </div>
-          )}
-      {modelLevelSchematics.length > 0 && (
-        <div className="mb-8">
-          <div className="flex items-center gap-3 mb-3">
-            <span className="text-sm font-semibold text-gray-500 font-manrope">Схеми моделі</span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {modelLevelSchematics.map((s) => (
-            <Link
-              key={s.id}
-              to={`/schemes/${s.id}`}
-              className="group bg-white rounded-3xl border border-gray-100 overflow-hidden shadow-xs hover:shadow-xl transition-shadow flex flex-col"
-            >
-              <div className="relative h-52 bg-[#fbfbfb] p-6 flex items-center justify-center border-b border-gray-50">
-                {s.image_url ? (
-                  <img src={getFullImageUrl(s.image_url)} alt={s.title} className="max-h-full max-w-full object-contain transition-transform group-hover:scale-105" />
-                ) : (
-                  <Layers size={40} className="text-gray-300" />
-                )}
-                <div className="absolute top-4 right-4 bg-tesla-red text-white text-xs font-bold px-2.5 py-1 rounded-full font-montserrat flex items-center gap-1 shadow-sm">
-                  <MapPin size={12} />
-                  {s.hotspots_count || 0} точок
-                </div>
-              </div>
-              <div className="p-6">
-                <h3 className="font-montserrat font-bold text-gray-900 text-lg group-hover:text-tesla-red transition-colors line-clamp-1">{s.title}</h3>
-              </div>
-            </Link>
-          ))}
-          </div>
         </div>
       )}
 
-        </div>
-      )}
-
-      {/* КРОК 4: підсистема */}
-      {selectedModel && !activeSearch && !showAllSchematics && needsSubsystemStep && !selectedSubsystem && (
-        <div id="subsystem-step" className="mb-8 scroll-mt-[84px] sm:scroll-mt-[92px]">
-          <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
-            <div className="flex items-center gap-3">
-              {BackButton}
-              <span className="text-sm font-semibold text-gray-500 font-manrope">
-                {subsystemStepNumber}. Оберіть підсистему
-              </span>
-              {selectedSection && (
-                <button
-                  onClick={() => goToStep({ section: null, subsystem: null, all: null })}
-                  className="text-xs font-bold font-montserrat text-tesla-red hover:underline cursor-pointer"
-                >
-                  Змінити розділ
-                </button>
-              )}
-            </div>
-            <button
-              onClick={() => goToStep({ subsystem: ALL_SUBSYSTEMS })}
-              className="text-xs font-bold font-montserrat text-tesla-red hover:underline cursor-pointer"
-            >
-              Усі підсистеми розділу
-            </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {/* Кошик «Інше» (схеми без підсистеми) тут НЕ показуємо - це
-                службова мітка, а не вибір для клієнта. Такі схеми видно через
-                «Усі підсистеми розділу». Адмінка взагалі не дає зберегти схему
-                без підсистеми, якщо в розділу є підрозділи. */}
-            {realSubsystems.map((sub) => {
-              const placement = resolvePhotoPlacement(sub.photo_placement);
-              const isColumnPlacement =
-                placement === 'top' || placement === 'bottom' || placement === 'photo';
-              return (
-              <button
-                key={sub.node_id ?? sub.subsystem}
-                onClick={() =>
-                  goToStep({
-                    subsystem: sub.subsystem,
-                    subsystem_id: sub.node_id ? String(sub.node_id) : null,
-                  })
-                }
-                className={`group flex ${isColumnPlacement ? 'flex-col gap-3 sm:gap-4' : 'items-center gap-4 sm:gap-5'} p-4 sm:p-5 rounded-2xl border border-gray-200 bg-white text-left transition-colors duration-200 hover:border-tesla-red hover:shadow-lg active:scale-[0.98] cursor-pointer`}
-              >
-                {placement !== 'right' && placement !== 'bottom' && (
-                  <NodePhotoBox src={sub.image} alt={sub.subsystem} placement={placement} />
-                )}
-                <div className={`flex items-center justify-between gap-3 ${isColumnPlacement ? 'w-full' : 'flex-1'} min-w-0`}>
-                  <div className="min-w-0">
-                    <div className="font-montserrat font-black text-sm sm:text-base text-tesla-dark leading-tight uppercase">
-                      {sub.subsystem}
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span className="inline-block text-xs font-manrope font-medium text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md">
-                        {sub.count} {pluralSchemes(sub.count)}
-                      </span>
-                      {/* Схема цього вузла в обраному поколінні відсутня - */}
-                      {/* відкриється базова, тож кажемо це ще до кліку. */}
-                      {ownGenSubsystems !== null &&
-                        !ownGenSubsystems.includes(
-                          (sub.subsystem || '').trim().toLowerCase()
-                        ) && (
-                          <span className="inline-block text-xs font-manrope font-medium text-gray-500 border border-gray-200 px-2 py-0.5 rounded-md">
-                            базова
-                          </span>
-                        )}
-                    </div>
-                  </div>
-                  <ChevronRight
-                    size={18}
-                    className="text-gray-300 group-hover:text-tesla-red group-hover:translate-x-0.5 transition-all shrink-0"
-                  />
-                </div>
-                {(placement === 'right' || placement === 'bottom') && (
-                  <NodePhotoBox src={sub.image} alt={sub.subsystem} placement={placement} />
-                )}
-              </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Розділ уже є в URL, а дерево розділів ще вантажиться (reload)  - 
-          тримаємо спінер замість порожнечі, щоб не було стрибка верстки
-          і не блимав чужий блок «Вузли та схеми» (відео 12.10) */}
-      {selectedModel && !activeSearch && !showAllSchematics && selectedSection &&
-        !sectionsReady && sectionsLoading && (
+      {/* Розділ уже є в URL, а дерево ще вантажиться (reload) */}
+      {selectedModel && !activeSearch && !showAllSchematics &&
+        (selectedPathIds.length > 0 || legacyPathNames.length > 0) &&
+        tree.length === 0 && sectionsLoading && (
         <div className="bg-white rounded-3xl border border-gray-100 p-10 text-center">
-          <div className="w-9 h-9 mx-auto mb-3 rounded-full border-4 border-gray-100 border-t-tesla-red animate-spin" />
-          <p className="text-gray-400 font-manrope text-sm">Завантаження розділів…</p>
+          <div className="w-9 h-9 mx-auto rounded-full border-4 border-gray-100 border-t-tesla-red animate-spin" />
+          <p className="text-gray-400 font-manrope text-sm mt-3">Завантаження розділів…</p>
         </div>
       )}
 
@@ -1500,8 +1336,8 @@ export const SchemesCatalog: React.FC = () => {
                 resetSearch();
                 setSelectedModel('');
                 setSelectedGen(ALL_GENERATIONS);
-                setSelectedSection('');
-                setSelectedSubsystem('');
+                setSelectedPathIds([]);
+                setLegacyPathNames([]);
                 setShowAllSchematics(false);
                 goToStep({
                   q: null,
