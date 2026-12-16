@@ -648,7 +648,7 @@ export const SchematicManager: React.FC = () => {
       model: option?.model || node.modelName,
       generation:
         generationNode?.name ||
-        (option?.generation_nodes?.length ? '' : option?.generation || 'Classic'),
+        (option?.generation_nodes?.length ? '' : defaultGenerationFor(option)),
       section,
       subsystem,
     };
@@ -932,6 +932,12 @@ export const SchematicManager: React.FC = () => {
       return (ya.end ?? OPEN_END_YEAR) - (yb.end ?? OPEN_END_YEAR);
     });
   };
+  /** У категорії немає поколінь (немає підкатегорій з роками) - схема одразу в розділах. */
+  const categoryHasGenerations = (option?: SchematicModelOption | null): boolean =>
+    !!option && (option.pinned_generation || mergedGenerationOptions(option).length > 0);
+  /** Покоління за замовчуванням для категорії: без поколінь - порожнє, не «Classic». */
+  const defaultGenerationFor = (option?: SchematicModelOption | null): string =>
+    option && categoryHasGenerations(option) ? option.generation || '' : '';
 
   // Підпис моделі в списку: справжні покоління (вузли з роками), а якщо їх
   // немає - кількість розділів.
@@ -2876,7 +2882,7 @@ export const SchematicManager: React.FC = () => {
       await api.updateSchematic(full.id, {
         title: full.title,
         model: placement.model,
-        generation: placement.generation || modelOption?.generation || '',
+        generation: placement.generation || defaultGenerationFor(modelOption),
         section: placement.section,
         subsystem: placement.subsystem,
         image_url: full.image_url,
@@ -2918,7 +2924,7 @@ export const SchematicManager: React.FC = () => {
     const preset = options.find((o) => o.category === filterModel) || null;
     openBlankSchematic({
       model: preset?.model || '',
-      generation: (needsGeneration && filterGeneration) || preset?.generation || '',
+      generation: (needsGeneration && filterGeneration) || defaultGenerationFor(preset),
       section: filterSection || '',
       subsystem: filterSubsystem || '',
       category: preset?.category || '',
@@ -5172,7 +5178,7 @@ export const SchematicManager: React.FC = () => {
               setEditingSchematic({
                 ...editingSchematic,
                 model: option.model,
-                generation: option.generation,
+                generation: defaultGenerationFor(option),
                 section: '',
                 subsystem: ''
               });
@@ -5203,6 +5209,16 @@ export const SchematicManager: React.FC = () => {
             </label>
             <div className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-lg text-sm font-manrope text-gray-500">
               {editingSchematic.generation} — з категорії
+            </div>
+          </div>
+        ) : activeCategoryOption && !categoryHasGenerations(activeCategoryOption) ? (
+          <div>
+            <label className="flex items-center text-xs font-bold font-montserrat text-gray-700 uppercase mb-1">
+              <span>Покоління</span>
+              <InfoTooltip text="У категорії немає підкатегорій з роками в полі «Код», тому поколінь немає: схема лежить одразу в розділах." />
+            </label>
+            <div className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-lg text-sm font-manrope text-gray-500">
+              Без покоління
             </div>
           </div>
         ) : (
@@ -5264,7 +5280,9 @@ export const SchematicManager: React.FC = () => {
             <span className="font-semibold text-gray-700">
               {[
                 formCategory || editingSchematic.model,
-                editingSchematic.generation,
+                activeCategoryOption && !categoryHasGenerations(activeCategoryOption)
+                  ? ''
+                  : editingSchematic.generation,
                 editingSchematic.section,
                 editingSchematic.subsystem,
               ]

@@ -498,12 +498,9 @@ def _epc_resolve_placement(session, node, by_id, models_by_id) -> Optional[dict]
     model_obj = models_by_id.get(node.model_id)
     model = (model_obj.name if model_obj else "").strip()
     gen_node = next((n for n in chain if n.parent_id is None and _is_generation_subcategory(n)), None)
-    if gen_node is not None:
-        generation = (gen_node.name or "").strip()
-    elif model_obj is not None and _epc_generation_nodes(session, model_obj):
-        generation = ""
-    else:
-        generation = _normalize_generation_name(_base_generation_name(session, model)) if model else ""
+    # Покоління - лише вузол з роками в ланцюжку. Немає його (у категорії немає
+    # поколінь або схема лежить поза ними) - покоління порожнє, без «Classic».
+    generation = (gen_node.name or "").strip() if gen_node is not None else ""
     filtered = [n for n in chain if not _is_generation_subcategory(n)]
     if len(filtered) >= 2:
         section, subsystem = filtered[1].name, filtered[0].name
