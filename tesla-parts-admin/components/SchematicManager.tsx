@@ -2691,7 +2691,8 @@ export const SchematicManager: React.FC = () => {
   }) => {
     const blank: Schematic = {
       id: 0,
-      title: '',
+      // Назва схеми здебільшого = назва підкатегорії: підставляємо, можна змінити.
+      title: values.subsystem || values.section || '',
       model: values.model || '',
       generation: values.generation || '',
       section: values.section || '',
@@ -5434,8 +5435,16 @@ export const SchematicManager: React.FC = () => {
               const placement = placementForSubcategory(nextId);
               if (placement) {
                 setFormCategory(placement.category);
+                // Нова схема: назву, підставлену з попередньої прив'язки (або порожню),
+                // міняємо на назву нової підкатегорії; вписану вручну не чіпаємо.
+                const previousAutoTitle = editingSchematic.subsystem || editingSchematic.section || '';
+                const keepTitle =
+                  !isNew || (editingSchematic.title.trim() !== '' && editingSchematic.title !== previousAutoTitle);
                 setEditingSchematic({
                   ...editingSchematic,
+                  title: keepTitle
+                    ? editingSchematic.title
+                    : placement.subsystem || placement.section || editingSchematic.title,
                   model: placement.model,
                   generation: placement.generation,
                   section: placement.section,
