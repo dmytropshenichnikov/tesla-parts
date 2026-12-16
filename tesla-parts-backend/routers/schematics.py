@@ -2265,25 +2265,32 @@ def _resolve_hotspot_part_number(session, hotspot_payload):
     інакше беремо detail_number товару САМОЇ цієї точки (product_id або
     першого привʼязаного варіанта). Жодного запозичення з інших точок
     чи з «першого товару схеми» - регресія 341: код однієї точки
-    зʼявлявся на сусідній після збереження."""
+    зʼявлявся на сусідній після збереження.
+    Варіанти з різними кодами (напр. LH і RH) - спільного коду немає,
+    поле лишається порожнім, як його залишив адміністратор."""
     manual = (hotspot_payload.part_number or "").strip()
     if manual:
         return hotspot_payload.part_number
-    product_id = hotspot_payload.product_id
-    if not product_id and hotspot_payload.variants_json:
+    product_ids = [hotspot_payload.product_id] if hotspot_payload.product_id else []
+    if not product_ids and hotspot_payload.variants_json:
         try:
             parsed_variants = json.loads(hotspot_payload.variants_json)
         except Exception:
             parsed_variants = []
         if isinstance(parsed_variants, list):
-            for variant in parsed_variants:
-                if isinstance(variant, dict) and variant.get("product_id"):
-                    product_id = variant["product_id"]
-                    break
-    if product_id:
+            product_ids = [
+                variant["product_id"]
+                for variant in parsed_variants
+                if isinstance(variant, dict) and variant.get("product_id")
+            ]
+    codes = []
+    for product_id in product_ids:
         product = session.get(Product, product_id)
-        if product and (product.detail_number or "").strip():
-            return product.detail_number
+        code = (product.detail_number or "").strip() if product else ""
+        if code and code not in codes:
+            codes.append(code)
+    if len(codes) == 1:
+        return codes[0]
     return hotspot_payload.part_number
 
 
